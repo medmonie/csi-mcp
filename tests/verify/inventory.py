@@ -1,6 +1,6 @@
 r"""V1 step 1 - inventory of CSI verification models (read only, no analysis).
 
-    run_verify_inventory.bat [--hidden]        Output: tests\results\verify\inventory\<model>.json + inventory.txt
+    run_verify_inventory.bat [--hidden] [--v3]      Output: tests\results\verify\inventory\<model>.json + inventory.txt
 
 Copies each selected model from "CSI Solved Examples" to tests\results\verify\models (the originals are never
 opened), opens the copy in a scratch instance of its program and records what the expected-value files need:
@@ -24,7 +24,12 @@ from live_common import FAILED, bridge, com, finish  # noqa: E402,I001
 from verify_models import MODELS, model_copy  # noqa: E402
 
 visible = "--hidden" not in sys.argv
-only = [a.upper() for a in sys.argv[1:] if not a.startswith("--")]
+only = [a.upper() for a in sys.argv[1:] if not a.startswith("--") and a.upper() in ("SAP2000", "ETABS", "SAFE")]
+if "--v3" in sys.argv:
+    # V3 batch 2 candidates: inventory only these models (objects, supports, cases) to map the published values
+    from expected_v3 import CANDIDATES  # noqa: E402
+    MODELS.clear()
+    MODELS.update(CANDIDATES)
 (OUT / "inventory").mkdir(parents=True, exist_ok=True)
 
 

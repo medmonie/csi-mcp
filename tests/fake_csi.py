@@ -2430,3 +2430,76 @@ def _fake_init_027(self, *a, **k):
 
 
 FakeSapModel.__init__ = _fake_init_027
+
+
+# --------------------------------------------------------------------------- 0.28.0 (roadmap 8.19)
+
+def _rows_ids(ids_fn, n_vals, base, per_object=True):
+    """Like _rows_for, with the id columns built by ids_fn(name) (layered shells: 6 ids incl. numbers)."""
+    def f(self, *args):
+        name = args[0] if per_object and args else "SCUT1"
+        rows = []
+        for c in self._sel():
+            k = {"Live": 0.5}.get(c, 1.0)
+            rows.append((*ids_fn(name), c, "", 0.0, *[base * k * (i + 1) for i in range(n_vals)]))
+        if not rows:
+            return [0] + [()] * (len(ids_fn(name)) + 3 + n_vals) + [1]
+        return [len(rows), *list(zip(*rows)), 0]
+    return f
+
+
+_Results.JointDisplAbs = _rows_for(2, 6, 0.03)
+_Results.AreaStressShellLayered = _rows_ids(lambda n: (n, f"{n}-e", "L1", 1, -0.5, "J1"), 11, 1000.0)
+_Results.AreaStrainShellLayered = _rows_ids(lambda n: (n, f"{n}-e", "L1", 1, -0.5, "J1"), 11, 1e-4)
+_Results.PanelZoneForce = _rows_ids(lambda n: (f"PZ{n}", n), 6, 20.0)
+_Results.PanelZoneDeformation = _rows_ids(lambda n: (f"PZ{n}",), 6, 0.002)
+_Results.SectionCutDesign = _rows_ids(lambda n: (n,), 6, 15.0, per_object=False)
+
+
+def _modal_load_participation(self, *a):
+    return [2, ("MODAL", "MODAL"), ("Acceleration", "Acceleration"), ("UX", "UY"), (99.5, 98.0), (95.0, 90.0), 0]
+
+
+_Results.ModalLoadParticipationRatios = _modal_load_participation
+
+
+class _DesignForces:
+    def __init__(self, m):
+        self.m = m
+
+    def _frames(self, name, item):
+        return sorted(FRAMES) if item == 1 else [name] if name in FRAMES else []
+
+    def _frame_forces(self, name, n0, *a):
+        item = a[-1] if a else 0
+        fr = self._frames(name, item)
+        if not fr:
+            return [0, (), (), (), (), (), (), (), (), (), 1]
+        rows = [(f, "DCON1", st, -10.0 * (i + 1), 5.0, 0.0, 0.0, 0.0, 12.5 * (1 + st)) for i, f in enumerate(fr)
+                for st in (0.0, 1.0)]
+        return [len(rows), *list(zip(*rows)), 0]
+
+    BeamDesignForces = ColumnDesignForces = BraceDesignForces = _frame_forces
+
+    def PierDesignForces(self, label, story, *a):
+        rows = [("Story1", label or "P1", "DWal1", loc, -100.0, 20.0, 0.0, 0.0, 0.0, 300.0 if loc == "Bottom" else 50.0)
+                for loc in ("Top", "Bottom")]
+        return [len(rows), *list(zip(*rows)), 0]
+
+    SpandrelDesignForces = PierDesignForces
+
+
+class _DesignResults:
+    def __init__(self, m):
+        self.DesignForces = _DesignForces(m)
+
+
+_fake_init_027_orig = FakeSapModel.__init__
+
+
+def _fake_init_028(self):
+    _fake_init_027_orig(self)
+    self.DesignResults = _DesignResults(self)
+
+
+FakeSapModel.__init__ = _fake_init_028

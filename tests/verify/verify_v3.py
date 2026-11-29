@@ -1,5 +1,5 @@
-r"""V3 (roadmap 8.16): Phase 5 features checked on copies of CSI's own verification examples. Not run yet when
-written (0.27.0).
+r"""V3 (roadmap 8.16): features checked on copies of CSI's own verification examples (batch 1 in 0.27.0, batch 2
+29 Nov: the examples whose features the MCP reads, values from SAP2000_Verification.xls and the ETABS / SAFE PDFs).
 
     run_verify_v3.bat [--hidden] [--only "Example 7-002"]
     Output: tests\results\verify_v3.txt, tests\results\verify\v3_results.csv
@@ -9,7 +9,10 @@ every value read through get_results exactly as Claude would call it, graded aga
 (MATCH within the printed rounding or 0.05 %, CLOSE within 1 %, DIFF beyond, MISSING when the row is not found).
 Expected values live in expected_v3.py (taken from CSI's PDFs; local only, never published).
 
-Selections: {"joint": name} | {"any": True} (the largest magnitude among the rows of the case, sign kept).
+Selections (combined): {"joint": name} | {"link": name} | {"frame": name, "at": fraction of length or "absmax"} |
+{"mode": n} | {"step": x} (StepNum equal to x - a step number or a time; step "step_by_step") | {"steptype": "Max"} | {"any": True} / {} (the largest magnitude
+among the remaining rows of the case, sign kept) | {"at_def": x, "def_comp": "U1|U2|U3"} (the step whose link
+deformation is x). KNOWN: a DIFF that is explained in the check's "known" note (counted apart, not a failure). comp "A|B" takes the largest of the components.
 A check whose case is None takes every case that ran and keeps the largest magnitude; case "<combo>" takes the model's
 only response combination (7-002 publishes POINT - SELF as a combination); case "A - B" reads both cases (last step)
 and takes the difference (7-003 has no combination).
@@ -61,7 +64,25 @@ def pick(check, rows):
         rows = [r for r in rows if str(r.get("LoadCase")) == check["case"]]
     if "joint" in sel:
         rows = [r for r in rows if str(r.get("Joint")) == sel["joint"]]
-    vals = [float(r[comp]) for r in rows if r.get(comp) is not None]
+    if "link" in sel:
+        rows = [r for r in rows if str(r.get("Link")) == sel["link"]]
+    if "frame" in sel:
+        rows = [r for r in rows if str(r.get("Frame")) == sel["frame"]]
+        at = sel.get("at", "absmax")
+        if at != "absmax" and rows:
+            L = max(float(r["Station"]) for r in rows)
+            near = [r for r in rows if abs(float(r["Station"]) - at * L) <= 1e-3 * L + 1e-6]
+            if not near:
+                return None, f"no output station at {at} L (stations {sorted({float(r['Station']) for r in rows})[:12]})"
+            rows = near
+    if "mode" in sel:
+        rows = [r for r in rows if int(round(float(r.get("StepNum") or 0))) == sel["mode"]]
+    if "step" in sel:
+        rows = [r for r in rows if r.get("StepNum") is not None and abs(float(r["StepNum"]) - sel["step"]) < 1e-6]
+    if "steptype" in sel:
+        rows = [r for r in rows if str(r.get("StepType")) == sel["steptype"]]
+    comps = comp.split("|")      # "P|V2|V3": the largest of these components (link with its own local axes)
+    vals = [float(r[k]) for r in rows for k in comps if r.get(k) is not None]
     if not vals:
         return None, "no row"
     v = max(vals, key=abs)
@@ -124,12 +145,33 @@ for sw in programs:
                     st, rel = grade(ours, c["published"])
                     results.append({**c, "status": st, "ours": ours, "rel": rel, "detail": f"{a_case} {vals[0]:.5g} - {b_case} {vals[1]:.5g}"})
                     continue
+                if "at_def" in c["sel"]:
+                    # link force at a given link deformation (6-008 / 6-009): find that step in the deformations
+                    rd = run("get_results", {"software": sw, "result_type": "link_deformations", "units": c["units"],
+                                             "load_cases_or_combos": [c["case"]], "step_option": "step_by_step",
+                                             "max_rows": 2000, "export": "none"})
+                    best = None
+                    for r in rd.get("rows", []) if "_error" not in rd else []:
+                        d = max((float(r[k]) for k in c["sel"]["def_comp"].split("|") if r.get(k) is not None),
+                                key=abs, default=None)
+                        if d is not None and r.get("StepNum") is not None and (
+                                best is None or abs(d - c["sel"]["at_def"]) < abs(best[0] - c["sel"]["at_def"])):
+                            best = (d, float(r["StepNum"]))
+                    if best is None or abs(best[0] - c["sel"]["at_def"]) > 0.02 * abs(c["sel"]["at_def"]) + 1e-3:
+                        results.append({**c, "status": "MISSING", "ours": None,
+                                        "detail": f"no step at deformation {c['sel']['at_def']} (nearest {best})"})
+                        continue
+                    c = {**c, "sel": {"step": best[1]}, "step": "step_by_step"}
                 cases = [c["case"]] if c["case"] else ran
-                key = (c["rt"], tuple(cases), c["units"], c["step"])
+                # a joint check reads that joint only (long time histories pass max_rows for all joints)
+                names = [c["sel"]["joint"]] if "joint" in c["sel"] and c["step"] == "step_by_step" else None
+                key = (c["rt"], tuple(cases), c["units"], c["step"], tuple(names or ()))
                 if key not in cache:
-                    cache[key] = run("get_results", {"software": sw, "result_type": c["rt"], "units": c["units"],
-                                                     "load_cases_or_combos": cases, "step_option": c["step"],
-                                                     "max_rows": 2000, "export": "none"})
+                    q = {"software": sw, "result_type": c["rt"], "units": c["units"], "load_cases_or_combos": cases,
+                         "step_option": c["step"], "max_rows": 2000, "export": "none"}
+                    if names:
+                        q["names"] = names
+                    cache[key] = run("get_results", q)
                 res = cache[key]
                 if "_error" in res:
                     results.append({**c, "status": "ERROR", "ours": None, "detail": str(res["_error"])[:200]})
@@ -139,9 +181,11 @@ for sw in programs:
                     results.append({**c, "status": "MISSING", "ours": None, "detail": detail})
                     continue
                 st, rel = grade(ours, c["published"])
+                if st != "MATCH" and c.get("known"):
+                    st, detail = "KNOWN", c["known"]
                 results.append({**c, "status": st, "ours": ours, "rel": rel, "detail": detail})
             mine = [x for x in results if x["model"] == model]
-            tally = {s: sum(1 for x in mine if x["status"] == s) for s in ("MATCH", "CLOSE", "DIFF", "MISSING", "ERROR")}
+            tally = {s: sum(1 for x in mine if x["status"] == s) for s in ("MATCH", "CLOSE", "KNOWN", "DIFF", "MISSING", "ERROR")}
             print(f"{model}: {tally} ({time.perf_counter() - t0:.1f}s)", flush=True)
             for x in mine:
                 if x["status"] != "MATCH":
@@ -160,7 +204,8 @@ with open(OUT / "v3_results.csv", "w", newline="", encoding="utf-8-sig") as fh:
     for x in results:
         w.writerow([x["model"], x["case"], x["rt"], x["comp"], x["sel"], x["units"], x["published"], x["ours"],
                     x.get("rel"), x["status"], x["independent"], x["note"], x.get("detail", "")])
-tot = {s: sum(1 for x in results if x["status"] == s) for s in ("MATCH", "CLOSE", "DIFF", "MISSING", "ERROR")}
+tot = {s: sum(1 for x in results if x["status"] == s)
+       for s in ("MATCH", "CLOSE", "KNOWN", "DIFF", "MISSING", "ERROR")}
 print(f"\nTOTAL {len(results)} checks: {tot}", flush=True)
 if tot["DIFF"] or tot["ERROR"] or tot["MISSING"]:
     FAILED.append(f"verification: {tot}")

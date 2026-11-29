@@ -930,3 +930,4 @@ import assign811  # noqa: E402,F401 - registers lateral bracing, T/C limits, des
 import raw_api  # noqa: E402,F401 - registers call_api_read (read-only raw API, roadmap 8.15)
 import results88  # noqa: E402,F401 - define_generalized_displacement (roadmap 8.8)
 import analysis813  # noqa: E402,F401 - solver options, delete results, analysis elements (roadmap 8.13)
+import design_forces  # noqa: E402,F401 - get_design_forces (roadmap 8.19)

@@ -16,7 +16,7 @@ program**, each with one tool named after it: **`etabs(action, params)`, `sap200
 | ETABS | 23.2.0 | OK | OK |
 | SAFE | 23.3.2 | OK | OK |
 
-Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.27.0
+Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.28.0
 (roadmap Phases 0-2 with V1 verification: 238 / 238 values match CSI's published results: foundation, full model read, results depth; report stages R1-R3; Phase 3 first batch:
 area mesh, joint patterns, area loads; 0.7.0: one server per program; 0.8.0: definitions - materials, sections,
 springs, patterns, cases, combinations, mass source; 0.9.0: objects - points, frames, areas, their assignments,
@@ -42,7 +42,7 @@ file list, Windows stdout handle; 0.26.0 roadmap 8.14 / 8.15: API coverage per a
 read-only raw API action call_api_read, JSON-RPC batches accepted; 0.27.0 roadmap 8.8 / 8.12 / 8.13 / 8.16, tested live: 8.8 typed
 results (links, velocities / accelerations, shell joint forces, assembled mass, generalized displacements, SAP2000 solids),
 8.12 SAP2000 aluminum / cold-formed design, 8.13 solver options / delete results / analysis elements, 8.16 V3 first
-batch and the V5 regression runner, follow-ups (ETABS grounded links refused with a reason, edge constraint copied by area divide / merge, cold-formed C section).
+batch and the V5 regression runner, follow-ups (ETABS grounded links refused with a reason, edge constraint copied by area divide / merge, cold-formed C section); 0.28.0 roadmap 8.19: absolute displacements, layered shell stresses, panel zone forces / deformations, section cuts in design convention, modal load participation, and get_design_forces (the forces each design check uses); V3 batch 2 (176 checks on 60 CSI example models).
 
 ## Install
 
@@ -243,6 +243,7 @@ program is waiting to be closed.
 | `tests\run_live_88.bat [SAP2000] [ETABS] [SAFE]` | 0.27.0: link force = kL u and deformation u, generalized displacement u, assembled tip mass 100 t, step-load v_max = (F/k) w and a_max = F/m (relative = absolute), shell joint forces add up to qA, SAP2000 solid S33 = -P/A | `tests\results\live_88.txt` |
 | `tests\run_live_812.bat` | 0.27.0: SAP2000 aluminum (AA 2020) and cold-formed (AISI-16, C section) tension member D/C against the code's yielding / rupture formulas | `tests\results\live_812.txt` |
 | `tests\run_live_813.bat [SAP2000] [ETABS] [SAFE]` | 0.27.0: solver options read back and put back, analysis-model elements of a meshed plate, delete one case's / all results | `tests\results\live_813.txt` |
+| `tests\run_live_819.bat [SAP2000] [ETABS] [SAFE]` | 0.28.0: layered strip under a pure moment - layer S11 = M z / I at the outer integration point (all three); modal load participation 100 % (S, E); beam design forces M3 = w L^2 / 8, V2 = w L / 2 (S, E); panel zone results read | `tests\results\live_819.txt` |
 | `tests\run_live_followups.bat [SAP2000] [ETABS] [SAFE]` | 0.27.0: ETABS grounded link refused, edge constraint kept by divide_areas, steel D/C lower with a mid-span lateral brace, uniform-to-frame table probe | `tests\results\live_followups.txt` |
 | `tests\run_verify_v3.bat [--hidden] [--only ...]` | V3 (8.16): Phase 5 features on copies of CSI examples - first batch cables 7-002 / 7-003, multi-linear link 6-002 | `tests\results\verify_v3.txt`, `tests\results\verify\v3_results.csv` |
 | `tests\run_verify_v5.bat [--quick]` | V5 (8.16): every live test and verification in turn, one summary (about 1.5-2 h) | `tests\results\v5_summary.txt` |
@@ -254,6 +255,10 @@ program is waiting to be closed.
 | `python tools\gen_coverage.py` | 8.14: which CSI methods each action uses (static analysis of the server source; no CSI program needed) - `docs\API_COVERAGE.md`, `docs\api\coverage.csv`, column "used by MCP" in `docs\API_MATRIX.md` | console |
 
 ## CSI API facts found while testing (ETABS 23.2, SAP2000 27.1, SAFE 23.3)
+
+- `AreaStrainShellLayered`: SAP2000 returns the layer stresses, ETABS / SAFE return code 1 (layer strains not offered).
+- `DesignResults.DesignForces`: ETABS names the design combination rows '<combination> - <n>' ('C1 - 1'); SAP2000 uses the name.
+- ETABS Example 03 (CSI verification): ETABS 23.2 computes the UBC97 wind case as 2.085 / 6.048 / 9.757 kip against the published 3.30 / 9.49 / 15.21.
 
 - ETABS 23.2 refuses one-joint (grounded) links through the API: `LinkObj.AddByPoint` and `AddByCoord` both return 1.
 - SAP2000 `AssembledJointMass` can return arrays padded by one empty entry; `Analyze.SetSolverOption_3` holds negative

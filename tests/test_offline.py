@@ -2602,3 +2602,52 @@ def test_027_analysis_control_813():
     assert r["elements"] == 2 and r["rows"][0]["points"] == ["~1", "~2", "~3", "~4"], r
     assert r["objects_without_elements"] == ["A9"]
     assert call("get_analysis_elements", {"software": "ETABS", "kind": "solids"})["_error"]   # SAP2000 only
+
+
+def test_028_results_819(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSI_MCP_OUTPUT", str(tmp_path))
+    for sw in ("SAP2000", "ETABS", "SAFE"):
+        sap = fresh(sw)
+        sap.locked = sap.analysed = True
+        for rt, method, comp, val in (("joint_displacements_absolute", "JointDisplAbs", "U1", 0.03),
+                                      ("area_stresses_layered", "AreaStressShellLayered", "S11", 1000.0),
+                                      ("panel_zone_forces", "PanelZoneForce", "P", 20.0),
+                                      ("panel_zone_deformations", "PanelZoneDeformation", "U1", 0.002)):
+            r = call("get_results", {"software": sw, "result_type": rt, "names": ["A1"],
+                                     "load_cases_or_combos": ["Dead"]})
+            assert not r.get("_error") and r["source"] == f"Results.{method}", (rt, r)
+            assert r["total_rows"] == 1 and abs(r["governing"][comp]["max"] - val) < 1e-12, (rt, r)
+        r = call("get_results", {"software": sw, "result_type": "area_stresses_layered", "names": ["A1"],
+                                 "load_cases_or_combos": ["Dead"]})
+        row = r["rows"][0]
+        assert row["Layer"] == "L1" and row["IntPtNum"] == 1 and row["IntPtLoc"] == -0.5 and "Layer" not in r["governing"]
+        r = call("get_results", {"software": sw, "result_type": "section_cuts_design", "load_cases_or_combos": ["Dead"]})
+        assert not r.get("_error") and r["governing"]["M3"]["max"] == 90.0, r
+        r = call("get_results", {"software": sw, "result_type": "modal_load_participation"})
+        assert not r.get("_error") and r["total_rows"] == 2 and r["governing"]["Static"]["max"] == 99.5, r
+        assert r["rows"][1]["Item"] == "UY"
+
+
+def test_028_design_forces(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSI_MCP_OUTPUT", str(tmp_path))
+    sap = fresh("SAP2000")
+    r = call("get_design_forces", {"software": "SAP2000", "kind": "beam"})
+    assert r["_error"]                                        # no analysis
+    sap.locked = sap.analysed = True
+    r = call("get_design_forces", {"software": "SAP2000", "kind": "beam"})
+    assert not r.get("_error") and r["total_rows"] == 2 * len(r["rows"]) // 2 and r["combinations"] == ["DCON1"], r
+    assert r["governing"]["M3"]["max"] == 25.0 and r["governing"]["M3"]["max_at"]["Station"] == 1.0
+    fr = r["rows"][0]["Frame"]
+    one = call("get_design_forces", {"software": "SAP2000", "kind": "column", "names": [fr], "units": "kN_m_C"})
+    assert not one.get("_error") and {x["Frame"] for x in one["rows"]} == {fr} and one["total_rows"] == 2, one
+    none = call("get_design_forces", {"software": "SAP2000", "kind": "beam", "names": [fr], "combos": ["X"]})
+    assert none["total_rows"] == 0 and none["note"]
+    bad = call("get_design_forces", {"software": "SAP2000", "kind": "beam", "names": ["nope"]})
+    assert bad["_error"]
+    assert call("get_design_forces", {"software": "SAP2000", "kind": "pier"})["_error"]      # ETABS / SAFE only
+    sap = fresh("ETABS")
+    sap.locked = sap.analysed = True
+    r = call("get_design_forces", {"software": "ETABS", "kind": "pier", "names": ["P1"], "story": "Story1"})
+    assert not r.get("_error") and r["governing"]["M3"]["max"] == 300.0
+    assert r["governing"]["M3"]["max_at"]["Location"] == "Bottom", r
+    assert call("get_design_forces", {"software": "ETABS", "kind": "pier", "group": "G"})["_error"]

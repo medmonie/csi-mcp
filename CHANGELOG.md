@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.28.0 - 2026-11-29
+
+Roadmap 8.19 (results the API has that get_results did not read) and design forces. Tested live 29 Nov (live_819):
+- Layered shell cantilever strip under a pure tip moment (all three programs): layer |S11| max 1183.0127 kPa = M0 z / I
+  at the outer integration point (z = 0.05 + 0.05 / sqrt 3); absolute tip U3 = relative (static case).
+- Modal load participation (SAP2000, ETABS): cantilever with a tip mass, acceleration UX static and dynamic 100 %.
+- Design forces (SAP2000, ETABS): 8 m beam, w 20 kN/m, AISC 360-16 with C1 (test values): |M3| 160.000 = w L^2 / 8,
+  |V2| 80.000 = w L / 2. ETABS names the rows 'C1 - 1' (the combos filter accepts both forms).
+- Panel zone forces / deformations answer rows (SAP2000, ETABS; read only).
+- First run found: SAP2000 27.1 AreaStrainShellLayered returns the layer stresses, ETABS / SAFE return code 1 - so
+  area_strains_layered is not offered; ETABS design-force combination names - filter fixed.
+- get_results new types: joint_displacements_absolute (JointDisplAbs), area_stresses_layered
+  (AreaStressShellLayered: per layer and integration point), panel_zone_forces /
+  panel_zone_deformations (PanelZoneForce / PanelZoneDeformation), section_cuts_design (SectionCutDesign: P V2 V3 T M2
+  M3), modal_load_participation (ModalLoadParticipationRatios: static / dynamic % per load item); all three programs.
+  Not added: JointRespSpec (needs a named set), StepLabel (SAP2000) and layered shell strains (see above).
+  section_cuts_design is checked offline only (no section cut in the live models).
+- New action get_design_forces (module design_forces.py): DesignResults.DesignForces - beam / column / brace forces at
+  the design stations per design combination (E S F), pier / spandrel forces (E F); governing max / min, combination
+  filter, CSV / XLSX.
+- V3 batch 2 (test files, 29 Nov): 60 CSI example models, 176 checks - 174 MATCH, 1 CLOSE, 1 KNOWN (ETABS 03 UBC97 wind:
+  ETABS 23.2's own table differs from the PDF); new selectors in verify_v3.py, inventory --v3,
+  run_verify_inventory_v3.bat, run_verify_v3_recheck.bat.
+
 ## 0.27.0 - 2026-11-29
 
 Roadmap 8.8, 8.12, 8.13, 8.16 (first part) and follow-ups. Written from the type libraries (docs/api/*.json), then

@@ -105,13 +105,33 @@ RESULTS: dict[str, tuple[str, bool | str, list[str], str, str]] = {
                        "DirCosMin1", "DirCosMin2", "DirCosMin3"], "S", "solid strains at the element joints (SAP2000)"),
     "solid_joint_forces": ("SolidJointForce", True, ["Solid", "Element", "PointElm"] + OBJ_HEAD +
                            ["F1", "F2", "F3", "M1", "M2", "M3"], "S", "solid forces on their joints (SAP2000)"),
+    # 0.28.0 (roadmap 8.19): further result calls of the type libraries
+    "joint_displacements_absolute": ("JointDisplAbs", True, ["Joint", "Element"] + OBJ_HEAD +
+                                     ["U1", "U2", "U3", "R1", "R2", "R3"], "ESF",
+                                     "absolute joint displacements (ground motion included)"),
+    "area_stresses_layered": ("AreaStressShellLayered", True, ["Area", "Element", "Layer", "IntPtNum", "IntPtLoc",
+                                                               "PointElm"] + OBJ_HEAD +
+                              ["S11", "S22", "S12", "SMax", "SMin", "SAngle", "SVM", "S13Avg", "S23Avg", "SMaxAvg",
+                               "SAngleAvg"], "ESF", "layered shell stresses per layer and integration point"),
+    # area_strains_layered left out (live_819, 29 Nov): SAP2000 27.1 AreaStrainShellLayered returns the layer
+    # STRESSES (E11 = S11), ETABS 23.2 / SAFE 23.3 answer return code 1 on a model with layered results.
+    "panel_zone_forces": ("PanelZoneForce", True, ["Element", "PointElm"] + OBJ_HEAD +
+                          ["P", "V2", "V3", "T", "M2", "M3"], "ESF", "panel zone element forces (panel zone axes)"),
+    "panel_zone_deformations": ("PanelZoneDeformation", True, ["Element"] + OBJ_HEAD +
+                                ["U1", "U2", "U3", "R1", "R2", "R3"], "ESF", "panel zone deformations"),
+    "section_cuts_design": ("SectionCutDesign", False, ["SectionCut"] + OBJ_HEAD + ["P", "V2", "V3", "T", "M2", "M3"],
+                            "ESF", "section cut forces (design sign convention: P, V2, V3, T, M2, M3)"),
+    "modal_load_participation": ("ModalLoadParticipationRatios", False, ["LoadCase", "ItemType", "Item", "Static",
+                                                                         "Dynamic"], "ESF",
+                                 "modal load participation ratios (static and dynamic, percent) per modal case"),
 }
 ID_COLUMNS = {"Joint", "Element", "Frame", "Area", "PointElm", "LoadCase", "StepType", "StepNum", "Station",
               "ElementStation", "Story", "Label", "Pier", "Spandrel", "Location", "SectionCut", "Direction", "X", "Y",
-              "Z", "Link", "Solid", "GD", "DType"}
+              "Z", "Link", "Solid", "GD", "DType", "Layer", "IntPtNum", "IntPtLoc", "ItemType", "Item"}
 TEXT_COLUMNS = {"Joint", "Element", "Frame", "Area", "PointElm", "LoadCase", "StepType", "Story", "Label", "Pier",
-                "Spandrel", "Location", "SectionCut", "Direction", "Link", "Solid", "GD", "DType"}
-NUMERIC_IDS = {"Station", "ElementStation", "StepNum", "X", "Y", "Z"}
+                "Spandrel", "Location", "SectionCut", "Direction", "Link", "Solid", "GD", "DType", "Layer", "ItemType",
+                "Item"}
+NUMERIC_IDS = {"Station", "ElementStation", "StepNum", "X", "Y", "Z", "IntPtNum", "IntPtLoc"}
 LETTER = {"ETABS": "E", "SAP2000": "S", "SAFE": "F"}
 STEP = {"envelope": 1, "step_by_step": 2, "last_step": 3}
 STEP_OPTIONS = ("NLStatic", "DirectHist", "ModalHist", "MultiStepStatic", "MultiValuedCombo")
@@ -127,14 +147,18 @@ class ResultsP(Params):
         "spandrel_forces", "section_cuts", "link_forces", "link_deformations", "link_joint_forces",
         "joint_velocities", "joint_accelerations", "joint_velocities_absolute", "joint_accelerations_absolute",
         "area_joint_forces", "area_joint_forces_plane", "assembled_joint_mass", "generalized_displacements",
-        "solid_stresses", "solid_strains", "solid_joint_forces"] = Field(description=(
+        "solid_stresses", "solid_strains", "solid_joint_forces", "joint_displacements_absolute",
+        "area_stresses_layered", "panel_zone_forces", "panel_zone_deformations",
+        "section_cuts_design", "modal_load_participation"] = Field(description=(
             "joint_displacements | joint_reactions | frame_forces | frame_joint_forces | area_forces | "
             "area_stresses | mode_shapes | base_reactions | modal_periods | modal_mass_ratios | "
             "modal_participation_factors | buckling_factors | [[EF: story_drifts | joint_drifts | ]][[E: pier_forces | "
             "spandrel_forces | ]]section_cuts | link_forces | link_deformations | link_joint_forces | joint_velocities | "
             "joint_accelerations | joint_velocities_absolute | joint_accelerations_absolute | area_joint_forces | "
             "[[S: area_joint_forces_plane | ]]assembled_joint_mass | generalized_displacements[[S: | solid_stresses | "
-            "solid_strains | solid_joint_forces]]"))
+            "solid_strains | solid_joint_forces]] | joint_displacements_absolute | area_stresses_layered (layered "
+            "shells; layer strains are not given - the API answers stresses / fails) | panel_zone_forces | panel_zone_deformations (names: the panel "
+            "zone joints) | section_cuts_design | modal_load_participation"))
     load_cases_or_combos: list[str] | None = Field(default=None, description=(
         "cases / combinations to output; default every case that ran and every combination"))
     names: list[str] | None = Field(default=None, max_length=2000, description=(
@@ -303,7 +327,8 @@ def _governing(df, comps: list[str], where: list[str]) -> dict[str, Any]:
         "mode shapes, base reactions, modal periods / mass ratios / participation factors, buckling factors[[EF:, "
         "story and joint drifts]][[E:, pier / spandrel forces]], section cuts, link forces / deformations, joint velocities / "
         "accelerations (relative or absolute), shell joint forces, assembled joint mass, generalized displacements[[S:, "
-        "solid stresses / strains / joint forces]]. All objects in one call (or named objects / "
+        "solid stresses / strains / joint forces]], absolute displacements, layered shell stresses, panel "
+        "zone forces / deformations, section cuts in design convention, modal load participation. All objects in one call (or named objects / "
         "a group); governing max / min with location, optional envelope per object; long results to CSV / XLSX. "
         "The user's output selection is put back.", "Results", "read", ResultsP, long_running=True,
         options={"result_type": {k: v[3] for k, v in RESULTS.items() if v[3] != "ESF"}})
@@ -333,7 +358,7 @@ def get_results(p: ResultsP) -> dict[str, Any]:
         return res
     res["governing"] = _governing(df, comps, ids)
     obj_col = next((c for c in ("Frame", "Area", "Joint", "Link", "Solid", "GD", "Pier", "Spandrel", "SectionCut",
-                                "Story", "PointElm") if c in df.columns), None)
+                                "Story", "Element", "Item", "PointElm") if c in df.columns), None)
     if p.envelope_by_object and obj_col:
         g = df.groupby(obj_col)[comps]
         env = g.max().add_suffix("_max").join(g.min().add_suffix("_min")).reset_index()
