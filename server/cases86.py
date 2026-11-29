@@ -145,6 +145,9 @@ class AdvCaseP(_EditP):
     def _check(self) -> "AdvCaseP":
         t = self.type
         if t == "hyperstatic":
+            unused = self.model_fields_set - (set(_EditP.model_fields) | {"name", "type", "base_case", "replace"})
+            if unused:
+                raise ValueError(f"hyperstatic does not use {sorted(unused)}")
             if not self.base_case:
                 raise ValueError("hyperstatic needs base_case")
             return self
@@ -161,6 +164,8 @@ class AdvCaseP(_EditP):
             raise ValueError("nonlinear_modal_history (FNA) needs modal_case")
         if t in FREQ and (self.first_frequency is None or self.last_frequency is None):
             raise ValueError(f"{t} needs first_frequency and last_frequency")
+        if t in FREQ and self.last_frequency < self.first_frequency:
+            raise ValueError("last_frequency must be at least first_frequency")
         if t in FREQ and self.add_modal_frequencies and not self.modal_case:
             raise ValueError("add_modal_frequencies needs modal_case")
         if self.damping and self.damping.method == "constant" and t != "nonlinear_modal_history":
@@ -317,9 +322,13 @@ def _etabs_define(sap: Any, p: AdvCaseP) -> dict[str, Any]:
     return out
 
 
+def _case_type(sap: Any, name: str) -> int:
+    method = "GetTypeOAPI_1" if hasattr(sap.LoadCases, "GetTypeOAPI_1") else "GetTypeOAPI"
+    return int(api_call("LoadCases." + method, getattr(sap.LoadCases, method), name)[0])
+
+
 def read_case(sap: Any, sw: str, name: str) -> dict[str, Any]:
-    t = _try(sap, "LoadCases.GetTypeOAPI_1", name)
-    code = int(t[0]) if t else None
+    code = _case_type(sap, name)
     kind = {v: k for k, v in TYPE_CODE.items()}.get(code, code)
     out: dict[str, Any] = {"name": name, "type": kind}
     if kind == "hyperstatic":
@@ -418,14 +427,14 @@ def read_case(sap: Any, sw: str, name: str) -> dict[str, Any]:
                 "hysteretic_stiffness": "S"})
 def define_advanced_load_case(p: AdvCaseP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
-    cases = bridge.try_name_list(sap, ["LoadCases"])[0] or []
-    existed = p.name in cases
+    cases = bridge.name_list(sap, "LoadCases")
+    existed = p.name.casefold() in {name.casefold() for name in cases}
     if existed and not p.replace:
         raise CSIValidationError(f"Load case '{p.name}' exists.", hint="replace: true changes it.")
     if existed:
-        t = _try(sap, "LoadCases.GetTypeOAPI_1", p.name)
-        if t and int(t[0]) != TYPE_CODE[p.type]:
-            raise CSIValidationError(f"Load case '{p.name}' is another type (code {int(t[0])}).",
+        code = _case_type(sap, p.name)
+        if code != TYPE_CODE[p.type]:
+            raise CSIValidationError(f"Load case '{p.name}' is another type (code {code}).",
                                      hint="Use a new name, or delete that case in the program first.")
     pats = set(bridge.try_name_list(sap, ["LoadPatterns"])[0] or [])
     missing = [ld.name for ld in p.loads if ld.kind == "load_pattern" and ld.name not in pats]
@@ -440,8 +449,7 @@ def define_advanced_load_case(p: AdvCaseP) -> dict[str, Any]:
         if ref and ref not in cases:
             raise CSIValidationError(f"{what} '{ref}' is not defined.", hint=f"Cases: {cases[:30]}")
     if p.type == "hyperstatic":
-        bt = _try(sap, "LoadCases.GetTypeOAPI_1", p.base_case)
-        if bt and int(bt[0]) != 1:
+        if _case_type(sap, p.base_case) != 1:
             raise CSIValidationError(f"Base case '{p.base_case}' is not a linear static case.")
     plan = {"case": p.name, "type": p.type, "existed": existed,
             **p.model_dump(exclude={"software", "units", "allow_unlock", "dry_run", "snapshot", "name", "type",

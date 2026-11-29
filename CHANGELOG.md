@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.25.1 - 2026-11-29
+
+Third ChatGPT audit (on 0.24.0, report in docs/MCP_AUDIT.md, done in the `CSI MCP - ChatGPT` copy and tested there
+on 0.24.0) merged onto 0.25.0. Taken:
+- Geometry (geometry89.py): load getters are checked (status, count, array lengths) instead of read as "no loads" on
+  failure; frame / area states are read before the model is unlocked; ETABS / SAFE join_frames refuses frames whose
+  captured assignments differ or that carry end releases; merge_areas compares every captured assignment;
+  divide_frames / divide_areas check the total piece count (5000) first, refuse a 1 x 1 division, stop at the first
+  failed area and list the pieces made before it, and refuse a reused area name; the selection is saved before the
+  model is unlocked (merge, expand / shrink, point coordinates); `not_copied` shows in the dry run.
+- ETABS / SAFE uniform-to-frame area loads: GetLoadUniformToFrame and SetLoadUniformToFrame return -100 in ETABS
+  23.2 and SAFE 23.3 (measured by ChatGPT, tests/results/audit-024-layout.txt in its copy). assign_area_load refuses
+  uniform_to_frame there before unlocking; divide_areas / merge_areas stop on such areas unless
+  allow_unverified_uniform_to_frame is true.
+- Loads (loads87.py): assign_support_displacement and assign_area_wind_pressure answer as errors when the read-back
+  differs (not_kept_as_given), support displacement also compares the coordinate system; strain / deformation /
+  gravity compare the read-back with the request; deformation replace deletes only where the pattern is assigned and
+  checks the delete; the wind-pattern check no longer passes when the pattern type cannot be read.
+- Checked name lists (bridge.name_list) instead of "empty on failure" in cases86, grids810 (also define_constraint)
+  and area_material; case type read strictly (GetTypeOAPI_1, else GetTypeOAPI); hyperstatic refuses unused fields;
+  frequency sweeps need last >= first; define_grid_system applies a given 0 rotation (SAP2000 X / Y), refuses a
+  rotated GLOBAL, compares rotations, visibility and bubble location on read-back, and refuses to change a grid
+  system it cannot read; define_constraint reports a failed read-back and checks the name list after delete.
+- server.py: on Windows the Win32 standard-output handle follows the redirected descriptor (native code writing to
+  stdout no longer reaches the protocol pipe or an invalid handle - found with the ChatGPT tunnel).
+- stdio_transport.py: the frame limit counts the line end; an undecodable id in an oversized frame no longer escapes
+  the handler.
+- Packaging: the source zip is built from a list of release files (tools/package_editions.py source_archive; the old
+  robocopy copy also took tests\reference_models models, logs and snapshots); edition zips hold exactly their eight
+  files; zips and exes are written atomically; build_package.bat no longer deletes dist (work files in build\).
+- README: ChatGPT tunnel set-up steps. tests/live_86.py: a new scratch folder per run, `--hidden`.
+- Tests: tests/test_protocol_audit.py (wire checks of every edition in Claude and ChatGPT mode, frame limit, failed
+  read-backs, division limit, uniform-to-frame, grid rotation, tunnel launcher; native stdout check on Windows),
+  tests/tunnel_check.py (manual, needs OpenAI tunnel-client).
+
+Not taken (kept rejecting, as for the earlier ChatGPT audits): answering an initialize that asks for 2025-03-26 with
+2025-11-25. The client's requested version is kept; test_protocol_audit expects that.
+
 ## 0.25.0 - 2026-11-28
 
 Roadmap 8.11: assignments and selection. New module server/assign811.py; select_objects and delete_objects extended
@@ -37,7 +75,6 @@ program first (tests/diag_811.py, diag_811b.py, diag_811c.py). Offline tests 116
     the expected objects in all three.
 - Found, not changed: ETABS 23.2 refuses a one-joint (grounded) link through LinkObj.AddByPoint (return code 1), so
   create_links in ETABS works for two-joint links only (to look into).
-
 ## 0.24.0 - 2026-11-28
 
 Roadmap 8.6 (load cases), 8.7 (loads), 8.9 (geometry edits) and 8.10 (grid systems, constraints). New modules

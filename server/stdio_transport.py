@@ -25,12 +25,17 @@ class Oversized:
 
     def __init__(self, head: bytes, tail: bytes) -> None:
         found = _HEAD_ID.match(head) or _TAIL_ID.search(tail)
-        self.rid = json.loads(found.group(1)) if found else None
+        try:
+            self.rid = json.loads(found.group(1)) if found else None
+        except ValueError:
+            self.rid = None
 
 
 def _read_frame(stream: BinaryIO) -> bytes | Oversized | None:
     """One line. b"" = end of input; None = a last line cut off by the end of input; Oversized = dropped."""
     line = stream.readline(MAX_FRAME + 1)
+    if len(line) > MAX_FRAME and line.endswith(b"\n"):
+        return Oversized(line[:512], line[-512:])
     if line and not line.endswith(b"\n"):
         if len(line) <= MAX_FRAME:
             return None

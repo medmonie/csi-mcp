@@ -91,8 +91,7 @@ def read_grid(sap: Any, sw: str, name: str) -> dict[str, Any] | None:
 
 
 def _systems(sap: Any, sw: str) -> list[str]:
-    o = _try(sap, "CoordSys.GetNameList" if sw == "SAP2000" else "GridSys.GetNameList")
-    return [str(x) for x in as_list(o[1])] if o else []
+    return bridge.name_list(sap, "CoordSys" if sw == "SAP2000" else "GridSys")
 
 
 @action("define_grid_system", "Define or change a grid system: origin and rotation, and its grid lines along X and Y"
@@ -124,10 +123,12 @@ def define_grid_system(p: GridP) -> dict[str, Any]:
                 **({"snapshot": snap} if snap else {})}
     if sw != "SAP2000" and p.origin and len(p.origin) == 3:
         raise CSIValidationError("ETABS / SAFE grid systems take an origin [x, y].")
-    if sw == "SAP2000" and p.name.upper() == "GLOBAL" and (p.origin and any(p.origin) or p.rotation):
+    if sw == "SAP2000" and p.name.upper() == "GLOBAL" and (any(p.origin or []) or p.rotation or p.rotation_x or p.rotation_y):
         raise CSIValidationError("GLOBAL keeps its origin and rotation; give its lines only, or another name.")
     with bridge.units_scope(sap, p.units):
         before = read_grid(sap, sw, p.name) if exists else None
+        if exists and before is None:
+            raise CSIValidationError("Cannot read the existing grid system to preserve its settings.")
         org = list(p.origin) if p.origin else (before["origin"] if before else [0.0, 0.0, 0.0][:3 if sw == "SAP2000" else 2])
         if sw == "SAP2000" and len(org) == 2:
             org = org + [before["origin"][2] if before else 0.0]
@@ -142,8 +143,8 @@ def define_grid_system(p: GridP) -> dict[str, Any]:
         snap, was_locked = _start_edit(p, sap, "before_grid", "define a grid system")
         extra: dict[str, Any] = {}
         if sw == "SAP2000":
-            ry = p.rotation_y if p.rotation_y or not before else before["rotation_y"]
-            rx = p.rotation_x if p.rotation_x or not before else before["rotation_x"]
+            ry = p.rotation_y if "rotation_y" in p.model_fields_set or not before else before["rotation_y"]
+            rx = p.rotation_x if "rotation_x" in p.model_fields_set or not before else before["rotation_x"]
             if p.name.upper() != "GLOBAL":
                 api_call("CoordSys.SetCoordSys", sap.CoordSys.SetCoordSys, p.name, *org, rot, ry, rx)
             axes = {"X": p.x_lines, "Y": p.y_lines, "Z": p.z_lines}
@@ -176,11 +177,16 @@ def define_grid_system(p: GridP) -> dict[str, Any]:
             wrong.append({"origin": [org, back["origin"]]})
         if abs(back["rotation"] - rot) > 1e-9:
             wrong.append({"rotation": [rot, back["rotation"]]})
+        if sw == "SAP2000":
+            for field, expected in (("rotation_y", ry), ("rotation_x", rx)):
+                if abs(back[field] - expected) > 1e-9:
+                    wrong.append({field: [expected, back[field]]})
         for axis in ("x_lines", "y_lines", "z_lines"):
             want = getattr(p, axis)
             if want is not None:
-                got = {ln["id"]: ln["ordinate"] for ln in back.get(axis, [])}
-                exp = {ln.id: _r(ln.ordinate) for ln in want}
+                got = {ln["id"]: (ln["ordinate"], ln["visible"], ln["bubble"]) for ln in back.get(axis, [])}
+                exp = {ln.id: (_r(ln.ordinate), ln.visible, ln.bubble or ("start" if axis == "y_lines" else "end"))
+                       for ln in want}
                 if got != exp:
                     wrong.append({axis: {"given": exp, "read_back": got}})
     if wrong:
@@ -282,7 +288,7 @@ def _points_of_constraint(sap: Any, name: str) -> list[str]:
         "Modelling", "edit", ConstraintP, programs="S")
 def define_constraint(p: ConstraintP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
-    names = bridge.try_name_list(sap, ["ConstraintDef"])[0] or []
+    names = bridge.name_list(sap, "ConstraintDef") if p.operation != "unassign" else []
     if p.operation in ("assign", "delete") and p.name not in names:
         raise CSIValidationError(f"Constraint '{p.name}' is not defined.", hint=f"Defined: {names[:30]}")
     if p.operation == "define" and p.name in names and not p.replace:
@@ -330,14 +336,16 @@ def define_constraint(p: ConstraintP) -> dict[str, Any]:
     out = {**plan, "read_back": back, "constraint_points": held[:500], "model_was_unlocked": was_locked,
            **({"snapshot": snap} if snap else {})}
     problems = []
-    if p.operation == "delete" and back is not None:
+    if p.operation in ("define", "assign") and back is None:
+        problems.append("the constraint could not be read back")
+    if p.operation == "delete" and p.name in bridge.name_list(sap, "ConstraintDef"):
         problems.append("the constraint is still defined")
     if p.operation == "define" and back:
         if back["type"] != p.type:
             problems.append({"type": [p.type, back["type"]]})
         if p.dofs and sorted(back.get("dofs", [])) != sorted(p.dofs):
             problems.append({"dofs": [p.dofs, back.get("dofs")]})
-        if p.axis and back.get("axis") and back["axis"] != p.axis:
+        if p.axis and back.get("axis") != p.axis:
             problems.append({"axis": [p.axis, back.get("axis")]})
     if p.operation in ("define", "assign") and set(pts) - set(held):
         problems.append({"points_not_constrained": sorted(set(pts) - set(held))[:50]})

@@ -61,7 +61,7 @@ def _close(a: float, b: float) -> bool:
 
 
 def _names(sap: Any, coll: str) -> list[str]:
-    return bridge.try_name_list(sap, [coll])[0] or []
+    return bridge.name_list(sap, coll)
 
 
 # --------------------------------------------------------------------------- layered shells

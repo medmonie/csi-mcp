@@ -20,7 +20,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import ActionFailed, Params, _dry, _refresh_view, action, bridge
-from csi_bridge import CSIApiError, CSIValidationError, api_call, as_list, describe_units
+from csi_bridge import CSIApiError, CSIValidationError, api_call, as_list, describe_units, split_result
 from geometry import _restore, _select_only, _selection
 from model_read import _names, _try
 from modelling import _start_edit, _targets
@@ -78,6 +78,19 @@ def _label(sap: Any, sw: str, coll: str, n: str) -> dict[str, str]:
 
 # --------------------------------------------------------------------------- frame assignments (ETABS / SAFE copies)
 
+def _load_arrays(obj: Any, method: str, name: str, last_column: int) -> list | None:
+    status, out = split_result(getattr(obj, method)(name))
+    if (method == "GetLoadUniformToFrame" and status == -100 and len(out) == last_column + 1
+            and out[0] == 0 and not any(as_list(col) for col in out[1:])):
+        return None
+    if type(status) is int and status in (0, 1) and out and type(out[0]) is int and out[0] == 0:
+        return []
+    if (type(status) is not int or status != 0 or len(out) <= last_column or type(out[0]) is not int
+            or out[0] < 0 or any(len(as_list(col)) != out[0] for col in out[1:last_column + 1])):
+        raise CSIApiError(method, detail="cannot verify the original object's loads")
+    return out
+
+
 def frame_state(sap: Any, sw: str, f: str) -> dict[str, Any]:
     """Everything the ETABS / SAFE emulation copies to the pieces of a frame."""
     s: dict[str, Any] = {"section": str(api_call("FrameObj.GetSection", sap.FrameObj.GetSection, f)[0])}
@@ -102,16 +115,16 @@ def frame_state(sap: Any, sw: str, f: str) -> dict[str, Any]:
         for what in ("Pier", "Spandrel"):
             v = _try(sap, f"FrameObj.Get{what}", f)
             s[what.lower()] = str(v[0]) if v and str(v[0]) not in ("", "None") else None
-    d = _try(sap, "FrameObj.GetLoadDistributed", f)
+    d = _load_arrays(sap.FrameObj, "GetLoadDistributed", f, 11)
     s["distributed"] = ([dict(zip(("pattern", "type", "csys", "dir", "d1", "d2", "v1", "v2"),
                                   (str(a), int(b), str(c), int(e), float(h), float(i), float(j), float(k))))
                          for a, b, c, e, h, i, j, k in zip(*(as_list(d[n]) for n in (2, 3, 4, 5, 8, 9, 10, 11)))]
                         if d and d[0] else [])
-    pl = _try(sap, "FrameObj.GetLoadPoint", f)
+    pl = _load_arrays(sap.FrameObj, "GetLoadPoint", f, 8)
     s["point"] = ([dict(zip(("pattern", "type", "csys", "dir", "dist", "value"),
                             (str(a), int(b), str(c), int(e), float(h), float(i))))
                    for a, b, c, e, h, i in zip(*(as_list(pl[n]) for n in (2, 3, 4, 5, 7, 8)))] if pl and pl[0] else [])
-    tl = _try(sap, "FrameObj.GetLoadTemperature", f)
+    tl = _load_arrays(sap.FrameObj, "GetLoadTemperature", f, 5)
     s["temperature"] = ([(str(a), int(b), float(c), str(e)) for a, b, c, e in
                          zip(as_list(tl[2]), as_list(tl[3]), as_list(tl[4]), as_list(tl[5]))] if tl and tl[0] else [])
     return s
@@ -177,13 +190,12 @@ def _loads_on_piece(sap: Any, new: str, s: dict[str, Any], a: float, b: float) -
 
 # --------------------------------------------------------------------------- divide frames (all programs)
 
-def divide_frame_emulated(sap: Any, sw: str, f: str, stations: list[float]) -> list[str]:
+def divide_frame_emulated(sap: Any, sw: str, f: str, stations: list[float], s: dict) -> list[str]:
     """ETABS / SAFE: split frame f at the given distances from its I end (0 < d < L, increasing). The original keeps
     the first piece; new frames carry the rest with the original's assignments and loads."""
     pi, pj = _ends(sap, f)
     a, b = _xyz(sap, pi), _xyz(sap, pj)
     length = _norm(_sub(b, a))
-    s = frame_state(sap, sw, f)
     pts = [pi] + [_new_point(sap, _lerp(a, b, d / length)) for d in stations] + [pj]
     cuts = [0.0] + list(stations) + [length]
     # loads first off the original (they are re-applied per piece by absolute distance)
@@ -254,6 +266,8 @@ def divide_frames(p: DivideFramesP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     with bridge.units_scope(sap, p.units):
         frames = _targets(sap, "FrameObj", p.frames, p.group, "frames")
+        if p.mode != "intersections" and len(frames) * (p.number if p.mode == "ratio" else 2) > MAX:
+            raise CSIValidationError(f"A division can produce at most {MAX} pieces per call.")
         lengths = {}
         for f in frames:
             i, j = _ends(sap, f)
@@ -264,6 +278,8 @@ def divide_frames(p: DivideFramesP) -> dict[str, Any]:
                 raise CSIValidationError(f"distance {p.distance} is not inside frames {short[:10]} (lengths "
                                          f"{[round(lengths[f], 4) for f in short[:10]]}).")
         plan = {"mode": p.mode, "frames": len(frames), "units": describe_units(p.units)}
+        if p.software != "SAP2000":
+            plan["not_copied"] = ["lateral bracing", "output stations", "design overwrites", "hinges"]
         if p.mode == "ratio":
             plan.update(number=p.number, ratio=p.ratio)
         elif p.mode == "distance":
@@ -272,11 +288,12 @@ def divide_frames(p: DivideFramesP) -> dict[str, Any]:
             if p.mode != "intersections":
                 plan["cut_stations"] = {f: [_r(x) for x in _stations(lengths[f], p)] for f in frames[:20]}
             return _dry(plan, model_locked=bridge.is_locked(sap))
+        states = {f: frame_state(sap, p.software, f) for f in frames} if p.software != "SAP2000" else {}
         snap, was_locked = _start_edit(p, sap, "before_divide_frames", "divide frames")
         pieces: dict[str, list[str]] = {}
         for f in frames:
             if p.software != "SAP2000":
-                pieces[f] = divide_frame_emulated(sap, p.software, f, _stations(lengths[f], p))
+                pieces[f] = divide_frame_emulated(sap, p.software, f, _stations(lengths[f], p), states[f])
                 continue
             if p.mode == "ratio":
                 o = api_call(f"EditFrame.DivideByRatio('{f}')", sap.EditFrame.DivideByRatio, f, p.number, p.ratio, [])
@@ -297,8 +314,6 @@ def divide_frames(p: DivideFramesP) -> dict[str, Any]:
     _refresh_view(sap)
     out = {**plan, "pieces": detail, "pieces_total": sum(len(v) for v in pieces.values()),
            "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
-    if p.software != "SAP2000":
-        out["not_copied"] = ["lateral bracing", "output stations", "design overwrites", "hinges"]
     return out
 
 
@@ -338,11 +353,15 @@ def join_frames(p: JoinP) -> dict[str, Any]:
         if p.software != "SAP2000":
             if secs[0] != secs[1]:
                 raise CSIValidationError(f"Sections differ ({secs[0]} / {secs[1]}).", hint="Give both the same section.")
-            loaded = [f for f in (p.frame, p.other)
-                      if (frame_state(sap, p.software, f)["distributed"] or frame_state(sap, p.software, f)["point"])]
+            states = [frame_state(sap, p.software, f) for f in (p.frame, p.other)]
+            loaded = [f for f, s in zip((p.frame, p.other), states) if s["distributed"] or s["point"]]
             if loaded:
                 raise CSIValidationError(f"Frames {loaded} carry frame loads, which a join would lose or stretch.",
                                          hint="Delete their loads, join, then assign the loads to the joined frame.")
+            different = [k for k in states[0] if states[0][k] != states[1][k]]
+            end_assignments = any(any(flags) for s in states for flags in (s["releases"] or [])[:2])
+            if different or end_assignments:
+                raise CSIValidationError(f"Joining would discard differing assignments {different} or relocate releases.")
         if p.dry_run:
             return _dry(plan, model_locked=bridge.is_locked(sap))
         snap, was_locked = _start_edit(p, sap, "before_join_frames", "join frames")
@@ -477,16 +496,17 @@ def area_state(sap: Any, sw: str, a: str) -> dict[str, Any]:
         for what in ("Pier", "Spandrel"):
             v = _try(sap, f"AreaObj.Get{what}", a)
             s[what.lower()] = str(v[0]) if v and str(v[0]) not in ("", "None") else None
-    u = _try(sap, "AreaObj.GetLoadUniform", a)
+    u = _load_arrays(sap.AreaObj, "GetLoadUniform", a, 5)
     s["uniform"] = [(str(x), str(c), int(d), float(v)) for x, c, d, v in
                     zip(as_list(u[2]), as_list(u[3]), as_list(u[4]), as_list(u[5]))] if u and u[0] else []
-    u = _try(sap, "AreaObj.GetLoadUniformToFrame", a)
+    u = _load_arrays(sap.AreaObj, "GetLoadUniformToFrame", a, 6)
+    s["unverified_uniform_to_frame"] = u is None
     s["to_frame"] = [(str(x), str(c), int(d), float(v), int(t)) for x, c, d, v, t in
                      zip(as_list(u[2]), as_list(u[3]), as_list(u[4]), as_list(u[5]), as_list(u[6]))] if u and u[0] else []
-    u = _try(sap, "AreaObj.GetLoadTemperature", a)
+    u = _load_arrays(sap.AreaObj, "GetLoadTemperature", a, 5)
     s["temperature"] = [(str(x), int(t), float(v), str(jp)) for x, t, v, jp in
                         zip(as_list(u[2]), as_list(u[3]), as_list(u[4]), as_list(u[5]))] if u and u[0] else []
-    u = _try(sap, "AreaObj.GetLoadWindPressure", a)
+    u = _load_arrays(sap.AreaObj, "GetLoadWindPressure", a, 4)
     s["wind"] = [(str(x), int(t), float(cp)) for x, t, cp in
                  zip(as_list(u[2]), as_list(u[3]), as_list(u[4]))] if u and u[0] else []
     return s
@@ -529,7 +549,10 @@ def _corners(sap: Any, a: str) -> list[str]:
 def _add_area(sap: Any, xyz: list[tuple[float, float, float]], prop: str) -> str:
     xs, ys, zs = ([c[k] for c in xyz] for k in range(3))
     o = api_call("AreaObj.AddByCoord", sap.AreaObj.AddByCoord, len(xyz), xs, ys, zs, "", prop, "", "Global")
-    return next((str(x) for x in reversed(o) if isinstance(x, str) and x), "")
+    name = next((x for x in reversed(o) if isinstance(x, str) and x), "")
+    if not name:
+        raise CSIApiError("AreaObj.AddByCoord", detail="CSI returned no area name")
+    return name
 
 
 AREA_NOT_COPIED = ["auto edge constraints", "design overwrites", "point restraints on new edge joints"]
@@ -537,7 +560,22 @@ AREA_NOT_COPIED = ["auto edge constraints", "design overwrites", "point restrain
 
 # --------------------------------------------------------------------------- divide areas
 
-class DivideAreasP(_EditP):
+class _AreaTopologyP(_EditP):
+    allow_unverified_uniform_to_frame: bool = Field(default=False, description=(
+        "ETABS / SAFE: proceed when this build cannot read uniform-to-frame loads. These loads cannot be copied."))
+
+
+def _check_unverified(p: _AreaTopologyP, states: dict[str, dict], plan: dict) -> None:
+    affected = [name for name, state in states.items() if state["unverified_uniform_to_frame"]]
+    if affected:
+        plan["unverified_uniform_to_frame"] = affected
+        if not p.dry_run and not p.allow_unverified_uniform_to_frame:
+            raise CSIValidationError("This build cannot read uniform-to-frame loads on the original areas.",
+                                     hint="Inspect those assignments first. To accept their omission explicitly, "
+                                          "set allow_unverified_uniform_to_frame to true.")
+
+
+class DivideAreasP(_AreaTopologyP):
     areas: list[str] | None = Field(default=None, max_length=MAX, description="area names")
     group: str | None = Field(default=None, description="or a group: its areas")
     n1: int = Field(ge=1, le=200, description="pieces along the first edge (corner 1 to corner 2)")
@@ -549,11 +587,15 @@ class DivideAreasP(_EditP):
         "tool: four-sided areas are split along their edges (bilinear) into new areas with the original's section, "
         "local axis, modifiers, opening, material overwrite, groups, diaphragm, spring property]][[E:, pier / spandrel]]"
         "[[EF: and its uniform, uniform-to-frame, temperature and wind-pressure loads; the original is deleted.]] Answers with "
-        "the new areas.", "Geometry", "edit", DivideAreasP)
+        "the new areas.", "Geometry", "edit", DivideAreasP, fields={"allow_unverified_uniform_to_frame": "EF"})
 def divide_areas(p: DivideAreasP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     with bridge.units_scope(sap, p.units):
         areas = _targets(sap, "AreaObj", p.areas, p.group, "areas")
+        if p.n1 * p.n2 == 1:
+            raise CSIValidationError("Give a division that creates at least two pieces.")
+        if len(areas) * p.n1 * p.n2 > MAX:
+            raise CSIValidationError(f"A division can produce at most {MAX} pieces per call.")
         if p.software != "SAP2000":
             bad = [a for a in areas if len(_corners(sap, a)) != 4]
             if bad:
@@ -561,18 +603,24 @@ def divide_areas(p: DivideAreasP) -> dict[str, Any]:
                                          hint="ETABS / SAFE: only four-sided areas can be divided here.")
         plan = {"areas": len(areas), "first_areas": areas[:20], "n1": p.n1, "n2": p.n2,
                 "pieces_each": p.n1 * p.n2, "units": describe_units(p.units)}
+        if p.software != "SAP2000":
+            plan["not_copied"] = AREA_NOT_COPIED
+            states = {a: area_state(sap, p.software, a) for a in areas}
+            _check_unverified(p, states, plan)
         if p.dry_run:
             return _dry(plan, model_locked=bridge.is_locked(sap))
+        original_names = set(_names(sap, "AreaObj")) if p.software != "SAP2000" else set()
         snap, was_locked = _start_edit(p, sap, "before_divide_areas", "divide areas")
         made: dict[str, list[str]] = {}
         failed = []
+        created: set[str] = set()
         for a in areas:
             try:
                 if p.software == "SAP2000":
                     made[a] = sap_api.divide(sap, a, "divisions", p.n1, p.n2, 0.0, 0.0, True)["areas"]
                     continue
                 c = [_xyz(sap, q) for q in _corners(sap, a)]
-                s = area_state(sap, p.software, a)
+                s = states[a]
                 grid = [[_lerp(_lerp(c[0], c[1], u / p.n1), _lerp(c[3], c[2], u / p.n1), v / p.n2)
                          for v in range(p.n2 + 1)] for u in range(p.n1 + 1)]
                 news = []
@@ -580,12 +628,16 @@ def divide_areas(p: DivideAreasP) -> dict[str, Any]:
                     for v in range(p.n2):
                         quad = [grid[u][v], grid[u + 1][v], grid[u + 1][v + 1], grid[u][v + 1]]
                         new = _add_area(sap, quad, s["property"])
-                        _apply_area_state(sap, p.software, new, s)
+                        if new in original_names or new in created:
+                            raise CSIValidationError("CSI reused an area name. Inspect the partial division.")
+                        created.add(new)
                         news.append(new)
+                        _apply_area_state(sap, p.software, new, s)
                 api_call("AreaObj.Delete", sap.AreaObj.Delete, a, 0)
                 made[a] = news
             except (CSIApiError, CSIValidationError) as exc:
                 failed.append({"area": a, "error": str(exc)[:300]})
+                break
     _refresh_view(sap)
     out = {**plan, "new_areas": {k: v[:200] for k, v in list(made.items())[:50]},
            "areas_created": sum(len(v) for v in made.values()), "model_was_unlocked": was_locked,
@@ -594,7 +646,9 @@ def divide_areas(p: DivideAreasP) -> dict[str, Any]:
         out["not_copied"] = AREA_NOT_COPIED
     if failed:
         out["failed"] = failed
-        out["message"] = f"{len(failed)} of {len(areas)} areas were not divided."
+        out["emulated_pieces_before_failure"] = sorted(created)[:200]
+        out["emulated_piece_count"] = len(created)
+        out["message"] = "Division stopped. Earlier pieces may remain alongside the original. Inspect before retrying."
         raise ActionFailed(out)
     return out
 
@@ -644,7 +698,7 @@ def _drop_collinear(pts: list[str], xyz: dict[str, tuple]) -> list[str]:
     return out
 
 
-class MergeAreasP(_EditP):
+class MergeAreasP(_AreaTopologyP):
     areas: list[str] = Field(min_length=2, max_length=50, description=(
         "areas to merge: [[S:any adjacent areas]][[EF:two areas sharing one whole edge, with the same section]]"))
 
@@ -652,7 +706,8 @@ class MergeAreasP(_EditP):
 @action("merge_areas", "Merge adjacent areas into one. [[S:SAP2000's own merge.]][[EF:ETABS / SAFE: two areas that share "
         "one whole edge and have the same section become one new area (corners in a straight line dropped) with the "
         "first area's assignments and loads; both originals are deleted. Areas whose loads differ are refused.]] "
-        "Answers with the merged area and its corners.", "Geometry", "edit", MergeAreasP)
+        "Answers with the merged area and its corners.", "Geometry", "edit", MergeAreasP,
+        fields={"allow_unverified_uniform_to_frame": "EF"})
 def merge_areas(p: MergeAreasP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     with bridge.units_scope(sap, p.units):
@@ -669,18 +724,22 @@ def merge_areas(p: MergeAreasP) -> dict[str, Any]:
             xyz = {q: _xyz(sap, q) for q in set(ca) | set(cb)}
             outline = _drop_collinear(outline, xyz)
             sa, sb = area_state(sap, p.software, areas[0]), area_state(sap, p.software, areas[1])
+            _check_unverified(p, dict(zip(areas, (sa, sb))), plan)
             if sa["property"] != sb["property"]:
                 raise CSIValidationError(f"Sections differ ({sa['property']} / {sb['property']}).")
-            for k in ("uniform", "to_frame", "temperature", "wind"):
-                if sorted(sa[k]) != sorted(sb[k]):
-                    raise CSIValidationError(f"The areas carry different {k.replace('_', ' ')} loads.",
-                                             hint="Make their loads the same first, or merge and re-assign.")
+            for k in sa:
+                left, right = sa[k], sb[k]
+                if k in ("uniform", "to_frame", "temperature", "wind", "groups"):
+                    left, right = sorted(left), sorted(right)
+                if left != right:
+                    raise CSIValidationError(f"The areas have different {k} assignments.")
+            plan["not_copied"] = AREA_NOT_COPIED
             plan["outline"] = [{"point": q, "xyz": [_r(v) for v in xyz[q]]} for q in outline]
         if p.dry_run:
             return _dry(plan, model_locked=bridge.is_locked(sap))
+        saved = _selection(sap) if p.software == "SAP2000" else []
         snap, was_locked = _start_edit(p, sap, "before_merge_areas", "merge areas")
         if p.software == "SAP2000":
-            saved = _selection(sap)
             try:
                 _select_only(sap, {"areas": areas})
                 o = api_call("EditArea.Merge", sap.EditArea.Merge, 0, [])
@@ -688,7 +747,10 @@ def merge_areas(p: MergeAreasP) -> dict[str, Any]:
                 _restore(sap, saved)
             result = [str(x) for x in as_list(o[1])] if o else []
         else:
+            original_names = set(_names(sap, "AreaObj"))
             new = _add_area(sap, [xyz[q] for q in outline], sa["property"])
+            if new in original_names:
+                raise CSIValidationError("CSI returned an existing area as the replacement. Originals were retained.")
             _apply_area_state(sap, p.software, new, sa)
             for a in areas:
                 api_call("AreaObj.Delete", sap.AreaObj.Delete, a, 0)
@@ -729,8 +791,8 @@ def expand_shrink_areas(p: ExpandP) -> dict[str, Any]:
         plan = {"areas": len(areas), "offset": p.offset, "units": describe_units(p.units)}
         if p.dry_run:
             return _dry({**plan, "corners_now": before}, model_locked=bridge.is_locked(sap))
-        snap, was_locked = _start_edit(p, sap, "before_expand_shrink", "expand / shrink areas")
         saved = _selection(sap)
+        snap, was_locked = _start_edit(p, sap, "before_expand_shrink", "expand / shrink areas")
         try:
             _select_only(sap, {"areas": areas})
             api_call("EditArea.ExpandShrink", sap.EditArea.ExpandShrink, 0, p.offset)
@@ -791,12 +853,12 @@ def set_point_coordinates(p: PointCoordsP) -> dict[str, Any]:
             plan.update(axis=p.axis, ordinate=p.ordinate)
         if p.dry_run:
             return _dry(plan, model_locked=bridge.is_locked(sap))
+        saved = _selection(sap) if p.software != "SAP2000" else []
         snap, was_locked = _start_edit(p, sap, "before_point_coordinates", "move points")
         if p.software == "SAP2000":
             for n, t in moving.items():
                 api_call(f"EditPoint.ChangeCoordinates_1('{n}')", sap.EditPoint.ChangeCoordinates_1, n, *t, False)
         else:
-            saved = _selection(sap)
             try:
                 for n, t in moving.items():
                     _select_only(sap, {"points": [n]})

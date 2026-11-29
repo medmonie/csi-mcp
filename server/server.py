@@ -32,6 +32,17 @@ _wire = None
 if __name__ == "__main__" and not {"--configure-clients", "--remove-clients", "--run-chatgpt-tunnel", "-h", "--help"} & set(sys.argv[1:]):
     _wire = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    if os.name == "nt":
+        # dup2 replaces the CRT descriptor. Native libraries use the separate Win32 standard-handle table.
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        set_stdout = ctypes.WinDLL("kernel32", use_last_error=True).SetStdHandle
+        set_stdout.argtypes = (wintypes.DWORD, wintypes.HANDLE)
+        set_stdout.restype = wintypes.BOOL
+        if not set_stdout(-11, msvcrt.get_osfhandle(sys.stdout.fileno())):
+            raise ctypes.WinError(ctypes.get_last_error())
 
 import anyio
 import pydantic_core

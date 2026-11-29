@@ -21,7 +21,7 @@ from actions import (
     ALLOW_UNLOCK, DRY_RUN, SNAPSHOT, SOFTWARE, UNITS, ActionFailed, Params, _FRAME_DIRS, _dry, _lock, _refresh_view,
     _take_snapshot, action, bridge,
 )
-from csi_bridge import CSIApiError, CSIValidationError, Software, UnitPreset, api_call, describe_units
+from csi_bridge import CSIApiError, CSIValidationError, Software, UnitPreset, api_call, describe_units, split_result
 from programs import sap2000 as sap_api
 
 NAMES = Field(default=None, max_length=5000, description="area object names; give names or group")
@@ -108,6 +108,10 @@ def _etabs_mesh(p: MeshP) -> dict[str, Any]:
     size = min(p.max_size_1, p.max_size_2) if p.mode == "max_size" else 0.0
     sap = bridge.sap_model(p.software)
     areas = _targets(sap, "AreaObj", p.area_names, p.group, "areas")
+    if p.load_type == "uniform_to_frame" and p.software in ("ETABS", "SAFE"):
+        status, _ = split_result(sap.AreaObj.GetLoadUniformToFrame(areas[0]))
+        if status == -100:
+            raise CSIValidationError("This build cannot read uniform-to-frame assignments through the CSI API.")
     _, wf, wrows = db_edit.read_table(sap, WALL_MESH)
     wall_names = {r.get("UniqueName") for r in wrows}
     walls = [a for a in areas if a in wall_names]

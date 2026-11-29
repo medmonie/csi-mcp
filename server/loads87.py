@@ -20,7 +20,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import ActionFailed, _dry, _refresh_view, action, bridge
-from csi_bridge import CSIApiError, CSIValidationError, api_call, as_list, describe_units
+from csi_bridge import CSIApiError, CSIValidationError, api_call, as_list, describe_units, split_result
 from model_read import _try
 from modelling import _start_edit, _targets
 from objects import MAX, _EditP
@@ -47,9 +47,13 @@ def _rows(g: Any, n_fields: int) -> list[tuple]:
     """Getter outputs (count, then parallel arrays) as rows."""
     if not g:
         return []
-    n = int(g[0])
+    n = g[0]
+    if type(n) is not int or n < 0 or len(g) <= n_fields:
+        raise CSIApiError("load readback", detail="unexpected load count or column layout")
     cols = [as_list(g[i]) for i in range(1, 1 + n_fields)]
-    return [tuple(c[i] for c in cols) for i in range(n) if all(len(c) > i for c in cols)]
+    if any(len(c) != n for c in cols):
+        raise CSIApiError("load readback", detail="load count and column lengths differ")
+    return list(zip(*cols))
 
 
 # --------------------------------------------------------------------------- support displacement (E S F)
@@ -121,14 +125,16 @@ def assign_support_displacement(p: DisplP) -> dict[str, Any]:
     _refresh_view(sap)
     out = {**plan, "done": len(pts) - len(failed), "read_back": back, "model_was_unlocked": was_locked,
            **({"snapshot": snap} if snap else {})}
-    wrong = [n for n, rows in back.items() if n not in {f["point"] for f in failed}
-             and not any(all(abs(a - b) <= 1e-9 * max(1.0, abs(b)) for a, b in zip(r["values"], p.values))
+    refused = {f["point"] for f in failed}
+    wrong = [n for n, rows in back.items() if n not in refused
+             and not any(r["csys"].casefold() == p.csys.casefold() and
+                         all(abs(a - b) <= 1e-9 * max(1.0, abs(b)) for a, b in zip(r["values"], p.values))
                          for r in rows)]
     if wrong:
         out["not_kept_as_given"] = wrong
-    if failed:
+    if failed or wrong:
         out["failed"] = failed
-        out["message"] = f"{len(failed)} of {len(pts)} joints were refused."
+        out["message"] = f"{len(failed)} refused, {len(wrong)} sampled joints differed after assignment."
         raise ActionFailed(out)
     return out
 
@@ -167,8 +173,8 @@ def assign_area_wind_pressure(p: WindPressureP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     areas = _targets(sap, "AreaObj", p.areas, p.group, "areas")
     _check_pattern(sap, p.load_pattern)
-    ptype = _try(sap, "LoadPatterns.GetLoadType", p.load_pattern)
-    if ptype and int(ptype[0]) != 6:
+    ptype = api_call("LoadPatterns.GetLoadType", sap.LoadPatterns.GetLoadType, p.load_pattern)
+    if int(ptype[0]) != 6:
         raise CSIValidationError(f"Load pattern '{p.load_pattern}' is not a wind pattern (type {int(ptype[0])}).",
                                  hint="define_load_pattern type wind first.")
     plan = {"areas": len(areas), "first_areas": areas[:20], "load_pattern": p.load_pattern, "face": p.face,
@@ -194,9 +200,9 @@ def assign_area_wind_pressure(p: WindPressureP) -> dict[str, Any]:
              and not any(r["face"] == p.face and abs(r["cp"] - p.cp) < 1e-9 for r in rows)]
     if wrong:
         out["not_kept_as_given"] = wrong
-    if failed:
+    if failed or wrong:
         out["failed"] = failed
-        out["message"] = f"{len(failed)} of {len(areas)} areas were refused."
+        out["message"] = f"{len(failed)} refused, {len(wrong)} sampled areas differed after assignment."
         raise ActionFailed(out)
     return out
 
@@ -287,6 +293,16 @@ def assign_strain_or_gravity_load(p: ImposedP) -> dict[str, Any]:
     obj = getattr(sap, coll)
     failed = []
     with bridge.units_scope(sap, p.units):
+        replace_on = set()
+        if p.load_type == "deformation" and p.replace:
+            for n in objs:
+                status, data = split_result(obj.GetLoadDeformation(n))
+                if status in (0, 1) and data and data[0] == 0:
+                    continue
+                if type(status) is not int or status != 0:
+                    raise CSIApiError("FrameObj.GetLoadDeformation", detail="cannot verify existing assignments")
+                if any(row[1] == p.load_pattern for row in _rows(data, 14)):
+                    replace_on.add(n)
         snap, was_locked = _start_edit(p, sap, "before_imposed_load", f"assign {p.load_type} loads")
         for n in objs:
             try:
@@ -297,8 +313,8 @@ def assign_strain_or_gravity_load(p: ImposedP) -> dict[str, Any]:
                 elif p.load_type == "deformation":
                     dof = [k in p.deformation for k in FRAME_DEF]
                     vals = [float(p.deformation.get(k, 0.0)) for k in FRAME_DEF]
-                    if p.replace:
-                        _try(sap, "FrameObj.DeleteLoadDeformation", n, p.load_pattern)
+                    if n in replace_on:
+                        api_call("FrameObj.DeleteLoadDeformation", obj.DeleteLoadDeformation, n, p.load_pattern)
                     api_call(f"FrameObj.SetLoadDeformation('{n}')", obj.SetLoadDeformation, n, p.load_pattern, dof,
                              vals)
                 else:
@@ -313,8 +329,18 @@ def assign_strain_or_gravity_load(p: ImposedP) -> dict[str, Any]:
     _refresh_view(sap)
     out = {**plan, "done": len(objs) - len(failed), "read_back": back, "model_was_unlocked": was_locked,
            **({"snapshot": snap} if snap else {})}
-    if failed:
+    if p.load_type == "strain":
+        expected = {"component": p.component, "value": _f(p.value)}
+    elif p.load_type == "gravity":
+        expected = {"multipliers": [_f(x) for x in p.multipliers]}
+    else:
+        expected = {"values": {k: _f(v) for k, v in p.deformation.items()}}
+    wrong = [name for name, rows in back.items()
+             if not any(all(row.get(k) == v for k, v in expected.items())
+                        and (p.load_type != "gravity" or row["csys"].casefold() == p.csys.casefold()) for row in rows)]
+    if failed or wrong:
+        out["not_kept_as_given"] = wrong
         out["failed"] = failed
-        out["message"] = f"{len(failed)} of {len(objs)} objects were refused."
+        out["message"] = f"{len(failed)} refused, {len(wrong)} sampled objects did not verify."
         raise ActionFailed(out)
     return out

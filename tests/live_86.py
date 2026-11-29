@@ -25,12 +25,13 @@ As = 5/6 A = 0.125; Timoshenko shear term phi = 12 EI / (G As L^2)).
    - staged construction with time-dependent material: flag read back
 """
 import math
-import shutil
+import tempfile
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-OUT = HERE / "results" / "live86_output"
+(HERE / "results").mkdir(exist_ok=True)
+OUT = Path(tempfile.mkdtemp(prefix="live86-", dir=HERE / "results"))
 import os  # noqa: E402
 os.environ["CSI_MCP_OUTPUT"] = str(OUT)
 
@@ -268,7 +269,9 @@ def part2(sw):
     an = ar["created"][0]["name"] if ok(ar) else "?"
     show("q", "assign_area_load", {**S, "units": U, "area_names": [an], "load_pattern": "Q", "load_type": "uniform",
                                    "value": 5.0})
-    r = show("divide area", "divide_areas", {**S, "units": U, "areas": [an], "n1": 2, "n2": 2}, limit=1500)
+    # These scratch areas were created above with a uniform load only.
+    known_loads = {"allow_unverified_uniform_to_frame": True} if sw != "SAP2000" else {}
+    r = show("divide area", "divide_areas", {**S, **known_loads, "units": U, "areas": [an], "n1": 2, "n2": 2}, limit=1500)
     news = r["new_areas"][an] if ok(r) else []
     check("divide area: 4 pieces", len(news) == 4, news)
     g = show("pieces", "get_object_assignments", {**S, "units": U, "object_type": "areas", "names": news,
@@ -294,7 +297,7 @@ def part2(sw):
                     break
             if pair:
                 break
-    r = show("merge", "merge_areas", {**S, "units": U, "areas": pair or news[:2]}, limit=1500)
+    r = show("merge", "merge_areas", {**S, **known_loads, "units": U, "areas": pair or news[:2]}, limit=1500)
     corners = r["merged"][0]["corners"] if ok(r) and r["merged"] else []
     area = abs(sum(corners[i][0] * corners[(i + 1) % len(corners)][1] - corners[(i + 1) % len(corners)][0]
                    * corners[i][1] for i in range(len(corners)))) / 2 if corners else 0
@@ -506,13 +509,10 @@ def run(sw):
         part4(sw)
 
 
-if OUT.exists():
-    shutil.rmtree(OUT, ignore_errors=True)
-OUT.mkdir(parents=True, exist_ok=True)
 for sw in targets:
     print(f"\n################ {sw}", flush=True)
     try:
-        com(bridge.launch_new, sw, visible=True)
+        com(bridge.launch_new, sw, visible="--hidden" not in sys.argv)
         run(sw)
     except Exception as exc:  # noqa: BLE001
         import traceback

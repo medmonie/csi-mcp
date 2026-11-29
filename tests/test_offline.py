@@ -2266,6 +2266,10 @@ def test_024_join_trim_point_coordinates_etabs():
     sap = fresh("ETABS")
     sap.PointObj.AddCartesian(9.0, 0.0, 3.0, "", "Q9")
     sap.FrameObj.AddByPoint("4", "Q9", "", "B300x600", "F9")
+    refused = call("join_frames", {"software": "ETABS", "frame": "F1", "other": "F9"})
+    assert refused["_error"] and "F9" in sap.FrameObj.names
+    sap.FrameObj.SetReleases("F1", [False] * 6, [False] * 6, [0.0] * 6, [0.0] * 6)
+    sap.FrameObj.SetModifiers("F1", sap.FrameObj.GetModifiers("F9")[0])
     j = call("join_frames", {"software": "ETABS", "frame": "F1", "other": "F9"})
     assert "_error" not in j and "F9" not in sap.FrameObj.names, j
     assert sorted(map(tuple, j["joined"]["ends"].values())) == [(0.0, 0.0, 3.0), (9.0, 0.0, 3.0)], j

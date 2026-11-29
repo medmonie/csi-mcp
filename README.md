@@ -1,6 +1,6 @@
-# CSI MCP - ETABS, SAP2000 and SAFE for Claude
+# CSI MCP for Claude, ChatGPT and Codex
 
-A Model Context Protocol (MCP) server that lets Claude (Claude Desktop, Claude Code, Codex) work with **CSI ETABS,
+A Model Context Protocol (MCP) server that lets Claude, ChatGPT and Codex work with **CSI ETABS,
 SAP2000 and SAFE** on this Windows PC through the CSI Open API (COM). It reads models and results, creates frames,
 assigns loads, runs the analysis and summarises results, without a plug-in inside the programs.
 
@@ -16,7 +16,7 @@ program**, each with one tool named after it: **`etabs(action, params)`, `sap200
 | ETABS | 23.2.0 | OK | OK |
 | SAFE | 23.3.2 | OK | OK |
 
-Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.25.0
+Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.25.1
 (roadmap Phases 0-2 with V1 verification: 238 / 238 values match CSI's published results: foundation, full model read, results depth; report stages R1-R3; Phase 3 first batch:
 area mesh, joint patterns, area loads; 0.7.0: one server per program; 0.8.0: definitions - materials, sections,
 springs, patterns, cases, combinations, mass source; 0.9.0: objects - points, frames, areas, their assignments,
@@ -36,7 +36,9 @@ steady-state, PSD and hyperstatic cases, staged time dependence; support displac
 coefficients, SAP2000 strain / deformation / gravity loads; divide / join / trim / extend frames, divide / merge areas,
 point coordinates in all three programs; grid systems and SAP2000 constraints; 0.25.0 roadmap 8.11:
 lateral bracing, tension / compression limits, design procedure, panel zones, SAP2000 point local axes, area edge
-constraints; selection by property / coordinate box / plane / invert; deletion of links, cables, tendons, solids).
+constraints; selection by property / coordinate box / plane / invert; deletion of links, cables, tendons, solids;
+0.25.1 third ChatGPT audit merged: stricter read-back checks in geometry, loads, cases and grids, packaging from a
+file list, Windows stdout handle).
 
 ## Install
 
@@ -80,7 +82,24 @@ server\.venv\Scripts\python.exe server\server.py --program ETABS --run-chatgpt-t
 etabs-mcp-server.exe --run-chatgpt-tunnel          (packaged edition)
 ```
 
-The launcher starts `tunnel-client` with this edition in `--chatgpt` mode; stop it with Ctrl+C.
+Create a tunnel associated with your ChatGPT workspace and use a key authorized to run it. In PowerShell, set its ID
+and enter the key at the masked prompt before launching the edition. [OpenAI tunnel setup and client downloads](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+
+```powershell
+$env:CONTROL_PLANE_TUNNEL_ID = Read-Host "Tunnel ID"
+$env:CONTROL_PLANE_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host "Tunnel API key" -AsSecureString)).Password
+.\etabs-mcp-server.exe --run-chatgpt-tunnel
+```
+
+Run this in the extracted package directory as the Windows user running CSI. Use the corresponding executable and a
+separate tunnel ID for each edition running simultaneously. Leave the launcher running while using the connection.
+In ChatGPT web, open **Plugins → + → Add custom MCP server**, choose **Tunnel**, select the tunnel, configure the
+connection without additional server authentication, and create the plugin. Availability depends on workspace plan
+and permissions. In a chat with the plugin enabled, call `etabs_read` with `{"action":"help"}` and then
+`{"action":"get_model_status"}` to check the active model. SAP2000 and SAFE use their respective tool prefixes.
+The edit tool operates on that same Windows session. Restrict access to people authorized to edit its active model
+and files. A tunnel request has a 120-second deadline. If an edit times out, inspect CSI before repeating it.
+[ChatGPT connection instructions](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) · [Tunnel limits](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
 
 Each edition lists only its program's actions, parameters and option values, worded for that program (for example
 `set_area_mesh`, `define_joint_pattern` and `surface_pressure` only in SAP2000; `get_stories`, story drifts and labels
