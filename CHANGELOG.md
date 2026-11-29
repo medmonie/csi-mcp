@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.30.0 - 2026-11-29
+
+Roadmap 8.17 (links), 8.20 (design) and follow-ups. Tested live 29 Nov: live_817 (links, against hand values) and
+live_820 (design, on copies of CSI's own verification models).
+- define_nonlinear_link_property (module links817.py, ETABS and SAP2000): dampers (exponential, bilinear, friction
+  spring; linear exponential in SAP2000), plastic (Wen), multi-linear plastic (kinematic / Takeda / pivot), rubber
+  isolator, friction isolator, tension / compression friction isolator; effective stiffness / damping for linear cases.
+  Live: multi-linear plastic U1 = 0.055 for F = 15 (0.01 + 5 / 111.1), plastic Wen U1 = 0.0600, linear case with
+  k_eff 500: 0.03 (both programs). Type codes measured: damper 2, Wen 5, rubber 6, friction 7, multi-linear plastic 9,
+  T/C friction 10, linear exponential 12, bilinear 13, friction spring 14.
+- Triple pendulum isolators refused: SAP2000 27.1 PropLink.SetTriplePendulumIsolator returns 1 for every input tried
+  (diag_817, seven variants).
+- set_link_property_options (E S): weight, mass and rotational inertia (live: self-weight reactions 2 = W, assembled
+  mass 0.4 = M in both programs), P-delta parameters, line / area spring "defined for" length / area.
+- assign_link_load (SAP2000): link deformation load and target force, read back. Measured: SAP2000 27.1 stored a
+  deformation load on a two-joint linear link but a linear static case did not apply it (free end moved 0) - said
+  in the tool's description.
+- Design kinds composite_column (ETABS / SAFE) and concrete_shell (E S F): set_design_settings shell_design_request
+  {name, groups, combinations}; get_design_results reads the program's summary tables.
+  - Composite column results come from 'Composite Column Summary - <code>': DesignCompositeColumn.GetSummaryResults
+    returns no frame names and zero / wrong ratios (diag_820). Live, AISC-360-22 Example 001: ratio 0.47 = 172.8 / 368
+    (CSI 0.4696). Example 002 (tension): the model's Pu is the PDF's 71.2 kips but ETABS 23.2 reports 0.076 = Pu / 936,
+    twice CSI's published phiPn 468 - a KNOWN program difference, reported as the program gives it.
+  - Concrete shell, SAP2000 ACI 350-20 Example 001: a joint with As1Top 0.1933, As2Top 0.0606, As1Bot 0.1738, As2Bot 0
+    in2/in (CSI 0.193 / 0.061 / 0.174 / 0.000). The design request lists come back with a leading None (count n,
+    n + 1 items) - handled.
+  - ETABS 23.2 DesignConcreteShell.StartDesign returns 1, also on CSI's EN 2-2004 Example 001 after a clean analysis:
+    run_design refuses it with that reason; results can be read once the design is run in ETABS.
+- Follow-ups: SAP2000 area strain components 4-6 = curvatures 11 / 22 / 12 now offered (diag_fu30: k L^2 / 2 = 0.008
+  on cantilever strips; 7-8 transverse shear had no effect, not offered). ETABS frame added mass confirmed not
+  assembled even with free beam ends (documented). ETABS linear link U3: GetLinear answers 0 although SetLinear
+  stored it (diag_817b: the 'Link Property Definitions - Linear' table shows the value) - define_link_property now
+  reads U3 from that table in ETABS, so U3 springs no longer fail their read-back.
+- assign_link_load target force read-back fixed (one argument too many).
+
 ## 0.29.1 - 2026-11-29
 
 - run_analysis now reports the solver log's warnings (`analysis_log`: count, first messages, negative eigenvalues)

@@ -2739,3 +2739,189 @@ def _fake_init_029(self):
 
 
 FakeSapModel.__init__ = _fake_init_029
+
+
+# --------------------------------------------------------------------------- 0.30.0 (roadmap 8.17): link types,
+# link property options, SAP2000 link loads. Set stores the arguments; Get answers them in API order + return code.
+# PropLink.GetTypeOAPI codes measured in live_817 (SAP2000 27.1 / ETABS 23.2); triple pendulum not measured yet
+_NL_CODES = {"Damper": 2, "PlasticWen": 5, "RubberIsolator": 6, "FrictionIsolator": 7, "MultiLinearPlastic": 9,
+             "TCFrictionIsolator": 10, "DamperLinearExponential": 12, "DamperBilinear": 13,
+             "DamperFrictionSpring": 14, "TriplePendulumIsolator": 15}
+
+
+def _nl_setter(kind):
+    def setter(self, name, *args):
+        if name not in self.names:
+            self.names.append(name)
+        self.kind = getattr(self, "kind", {})
+        self.kind[name] = _NL_CODES[kind]
+        self.nlx = getattr(self, "nlx", {})
+        self.nlx[(kind, name)] = [tuple(a) if isinstance(a, list) else a for a in args]
+        return 0
+    return setter
+
+
+def _nl_getter(kind):
+    def getter(self, name, *a):
+        return [*self.nlx[(kind, name)], "", "", 0]
+    return getter
+
+
+for _k in _NL_CODES:
+    setattr(_PropLink, f"Set{_k}", _nl_setter(_k))
+    setattr(_PropLink, f"Get{_k}", _nl_getter(_k))
+
+
+def _mlp_set(self, name, dof, n, f, d, mytype=1, a1=0.0, a2=0.0, b1=0.0, b2=0.0, eta=0.0):
+    self.mlp = getattr(self, "mlp", {})
+    self.mlp[(name, dof)] = (tuple(f), tuple(d), mytype, a1, a2, b1, b2, eta)
+    return 0
+
+
+def _mlp_get(self, name, dof, *a):
+    v = self.mlp[(name, dof)]
+    f, d = v[0], v[1]
+    rest = list(v[2:]) if len(v) > 2 else [1, 0.0, 0.0, 0.0, 0.0, 0.0]
+    return [len(f), f, d, *rest, 0]
+
+
+def _pl_set_wm(self, name, w, m, r1, r2, r3):
+    self.wm = getattr(self, "wm", {})
+    self.wm[name] = (w, m, r1, r2, r3)
+    return 0
+
+
+def _pl_get_wm(self, name, *a):
+    return [*getattr(self, "wm", {}).get(name, (0.0,) * 5), 0]
+
+
+def _pl_set_pd(self, name, v):
+    self.pd = getattr(self, "pd", {})
+    self.pd[name] = tuple(v)
+    return 0
+
+
+def _pl_get_pd(self, name, *a):
+    return [getattr(self, "pd", {}).get(name, (0.0,) * 4), 0]
+
+
+def _pl_set_sd(self, name, ln, ar):
+    self.sd = getattr(self, "sd", {})
+    self.sd[name] = (ln, ar)
+    return 0
+
+
+def _pl_get_sd(self, name, *a):
+    return [*getattr(self, "sd", {}).get(name, (0.0, 0.0)), 0]
+
+
+_PropLink.SetMultiLinearPoints, _PropLink.GetMultiLinearPoints = _mlp_set, _mlp_get
+_PropLink.SetWeightAndMass, _PropLink.GetWeightAndMass = _pl_set_wm, _pl_get_wm
+_PropLink.SetPDelta, _PropLink.GetPDelta = _pl_set_pd, _pl_get_pd
+_PropLink.SetSpringData, _PropLink.GetSpringData = _pl_set_sd, _pl_get_sd
+
+
+def _lo_set_def(self, name, pat, dof, d, *a):
+    self.ldef = getattr(self, "ldef", {})
+    self.ldef[(name, pat)] = (tuple(dof), tuple(d))
+    return 0
+
+
+def _lo_get_def(self, name, *a):
+    rows = [(k[1], v) for k, v in getattr(self, "ldef", {}).items() if k[0] == name]
+    if not rows:
+        return [0] + [()] * 14 + [0]
+    return [len(rows), tuple(name for _ in rows), tuple(r[0] for r in rows),
+            *[tuple(r[1][0][k] for r in rows) for k in range(6)], *[tuple(r[1][1][k] for r in rows) for k in range(6)],
+            0]
+
+
+def _lo_set_tf(self, name, pat, dof, f, rd, *a):
+    self.ltf = getattr(self, "ltf", {})
+    self.ltf[(name, pat)] = (tuple(dof), tuple(f), tuple(rd))
+    return 0
+
+
+def _lo_get_tf(self, name, *a):
+    rows = [(k[1], v) for k, v in getattr(self, "ltf", {}).items() if k[0] == name]
+    if not rows:
+        return [0] + [()] * 20 + [0]
+    return [len(rows), tuple(name for _ in rows), tuple(r[0] for r in rows),
+            *[tuple(r[1][0][k] for r in rows) for k in range(6)], *[tuple(r[1][1][k] for r in rows) for k in range(6)],
+            *[tuple(r[1][2][k] for r in rows) for k in range(6)], 0]
+
+
+_LinkObj.SetLoadDeformation, _LinkObj.GetLoadDeformation = _lo_set_def, _lo_get_def
+_LinkObj.SetLoadTargetForce, _LinkObj.GetLoadTargetForce = _lo_set_tf, _lo_get_tf
+
+
+# --------------------------------------------------------------------------- 0.30.0 (roadmap 8.20): composite
+# column design (ETABS / SAFE) and concrete shell design with design requests (E S F).
+class _DesignCompositeColumn(_DesignBase):
+    CODES = ("AISC 360-22", "AISC 360-16")
+
+    def GetGroup(self):
+        return [0, (), 0]
+
+    def GetSummaryResults(self, name, *a):
+        names = ["C1", "C2"] if a[-1] == 1 else [name]
+        n = [x for x in names if x in ("C1", "C2")]
+        k = len(n)
+        return [k, tuple(n), tuple(1 for _ in n), tuple("CFT" for _ in n), tuple("" for _ in n),
+                tuple("ULS" for _ in n), tuple(0.4696 for _ in n), tuple(0.4696 for _ in n), (0.0,) * k, (0.0,) * k,
+                tuple("ULS" for _ in n), (0.01,) * k, tuple("ULS" for _ in n), (0.01,) * k, 0]
+
+    def VerifyPassed(self):
+        return [0, 0, 0, (), 0]
+
+
+class _ShellRequests:
+    def __init__(self):
+        self.req = {}
+
+    def Add(self, name, groups, combos, auto, cases):
+        self.req[name] = (tuple(groups), tuple(combos))
+        return 0
+
+    def Delete(self, name):
+        self.req.pop(name, None)
+        return 0
+
+    # as ETABS 23.2 / SAP2000 27.1 answer (diag_820): count n, an array of n + 1 items, the first None
+    def GetRequestList(self, *a):
+        return [len(self.req), (None, *self.req), 0]
+
+    def GetGroupList(self, name, *a):
+        g = self.req[name][0]
+        return [len(g), (None, *g), 0]
+
+    def GetComboList(self, name, *a):
+        c = self.req[name][1]
+        return [len(c), (None, *c), 0]
+
+
+class _DesignConcreteShell(_DesignBase):
+    CODES = ("Eurocode 2-2004", "ACI 350-20")
+
+    def __init__(self, model, code):
+        super().__init__(model, code)
+        self.DesignRequest = _ShellRequests()
+
+
+TABLES["Composite Column Summary - AISC 360-22"] = (
+    ["Story", "Label", "UniqueName", "DesignSect", "Status", "PMMCombo", "PMMRatio", "PRatio"],
+    [["Story1", "C1", "C1", "Filled HSS10X6X3/8", "No Message", "Comb1", "0.4696", "0.4696"]])
+TABLES["Concrete Shell Design Summary - Eurocode 2-2004"] = (
+    ["Area", "Joint", "Ast1", "Ast2", "Asb1", "Asb2", "VRdc"],
+    [["A1", "4", "337", "39.5", "389", "686", "108.44"], ["A2", "1", "1", "1", "1", "1", "1"]])
+
+_fake_init_029_orig = FakeSapModel.__init__
+
+
+def _fake_init_030(self):
+    _fake_init_029_orig(self)
+    self.DesignCompositeColumn = _DesignCompositeColumn(self, "AISC 360-22")
+    self.DesignConcreteShell = _DesignConcreteShell(self, "Eurocode 2-2004")
+
+
+FakeSapModel.__init__ = _fake_init_030

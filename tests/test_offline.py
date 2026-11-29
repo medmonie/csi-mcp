@@ -2768,3 +2768,170 @@ def test_029_run_analysis_reports_log_warnings(tmp_path):
     (tmp_path / "m.LOG").write_text(" A N A L Y S I S   C O M P L E T E    2026/11/29\n"
                                     "    NUMBER OF NEGATIVE EIGENVALUES         =           0,  OK.\n")
     assert actions._log_summary(str(model)) is None                       # clean log
+
+
+def test_030_nonlinear_link_types(tmp_path, monkeypatch):
+    """0.30.0 roadmap 8.17: every remaining link type is set and read back; SAP2000-only types refused in ETABS."""
+    monkeypatch.setenv("CSI_MCP_OUTPUT", str(tmp_path))
+    cases = {
+        "damper": {"U1": {"k": 1000.0, "c": 50.0, "c_exp": 0.5}},
+        "damper_bilinear": {"U1": {"k": 1000.0, "c": 50.0, "c_yield": 5.0, "force_limit": 20.0}},
+        "damper_friction_spring": {"U1": {"k": 1000.0, "k1": 800.0, "k2": 200.0, "u0": 0.0, "us": 0.05,
+                                          "direction": 1}},
+        "plastic_wen": {"U1": {"k": 1000.0, "yield_force": 10.0, "ratio": 0.1, "exp": 2.0}},
+        "rubber_isolator": {"U2": {"k": 1000.0, "yield_force": 10.0, "ratio": 0.1}},
+        "friction_isolator": {"U2": {"k": 1000.0, "slow": 0.05, "fast": 0.1, "rate": 20.0, "radius": 2.0}},
+        "multilinear_plastic": {"U1": {"points": [[-0.1, -20.0], [-0.01, -10.0], [0.0, 0.0], [0.01, 10.0],
+                                                  [0.1, 20.0]], "hysteresis": "takeda"}},
+    }
+    for sw in ("SAP2000", "ETABS"):
+        fresh(sw)
+        for i, (t, nl) in enumerate(cases.items()):
+            r = call("define_nonlinear_link_property", {"software": sw, "name": f"N{i}", "type": t,
+                                                        "stiffness": {d: 500.0 for d in nl}, "fixed": ["R1"],
+                                                        "nonlinear": nl})
+            assert not r.get("_error") and r["not_kept_as_given"] == [], (sw, t, r)
+            assert r["read_back"]["nonlinear_directions"] == list(nl) and r["read_back"]["fixed"] == ["R1"]
+        r = call("define_nonlinear_link_property", {
+            "software": sw, "name": "TC", "type": "tc_friction_isolator", "stiffness": {"U2": 1.0},
+            "nonlinear": {"U2": {"k": 1000.0, "slow": 0.05, "fast": 0.1, "rate": 20.0, "radius": 2.0, "slow_t": 0.05,
+                                 "fast_t": 0.1, "rate_t": 20.0}},
+            "tension": {"kt": 100.0, "dis": 0.01, "dist": 0.02, "damping": 0.05}})
+        assert not r.get("_error") and r["read_back"]["kt"] == 100.0, r
+    sap = fresh("SAP2000")
+    r = call("define_nonlinear_link_property", {
+        "software": "SAP2000", "name": "TP", "type": "triple_pendulum", "stiffness": {"U1": 1e6},
+        "nonlinear": {"U2": {}}, "pendulum": {"k1": 1e6, "damping": 0.05, "k": [100.0, 100.0, 50.0],
+                                              "slow": [0.02] * 3, "fast": [0.05] * 3, "rate": [10.0] * 3,
+                                              "radius": [2.0, 2.0, 0.5], "stop_distance": [0.3, 0.3, 0.05],
+                                              "height_out": 0.2, "height_in": 0.1}})
+    assert "SetTriplePendulumIsolator" in str(r), r      # refused: SAP2000 27.1 cannot create it (diag_817)
+    r = call("define_nonlinear_link_property", {"software": "SAP2000", "name": "DL", "type": "damper_linear_exponential",
+                                                "nonlinear": {"U1": {"k": 1.0, "c": 2.0, "c_exp": 1.0,
+                                                                     "force_limit": 9.0}}})
+    assert not r.get("_error"), r
+    fresh("ETABS")
+    assert "SAP2000 link type" in str(call("define_nonlinear_link_property", {
+        "software": "ETABS", "name": "X", "type": "damper_linear_exponential",
+        "nonlinear": {"U1": {"k": 1.0, "c": 2.0, "c_exp": 1.0, "force_limit": 9.0}}}))
+    # parameters a type does not take, missing points, dry run
+    assert call("define_nonlinear_link_property", {"software": "ETABS", "name": "X", "type": "damper",
+                                                   "nonlinear": {"U1": {"yield_force": 1.0}}})["_error"]
+    assert call("define_nonlinear_link_property", {"software": "ETABS", "name": "X", "type": "multilinear_plastic",
+                                                   "nonlinear": {"U1": {}}})["_error"]
+    r = call("define_nonlinear_link_property", {"software": "ETABS", "name": "X", "type": "damper", "dry_run": True,
+                                                "nonlinear": {"U1": {"k": 1.0, "c": 1.0, "c_exp": 1.0}}})
+    assert r.get("dry_run") and "X" not in fresh("ETABS").PropLink.names
+
+
+def test_030_link_options_and_loads(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSI_MCP_OUTPUT", str(tmp_path))
+    for sw in ("SAP2000", "ETABS"):
+        fresh(sw)
+        assert not call("define_link_property", {"software": sw, "name": "LK", "stiffness": {"U1": 1000.0}}).get(
+            "_error")
+        r = call("set_link_property_options", {"software": sw, "name": "LK", "weight": 2.0, "mass": 0.2,
+                                               "pdelta": [0.5, 0.5, 0.0, 0.0], "defined_for_length": 1.0})
+        assert not r.get("_error") and r["not_kept_as_given"] == [], r
+        assert r["read_back"]["mass"] == 0.2 and r["read_back"]["pdelta"] == [0.5, 0.5, 0.0, 0.0]
+        r = call("set_link_property_options", {"software": sw, "name": "LK", "mass": 0.4})
+        assert r["read_back"]["weight"] == 2.0 and r["read_back"]["mass"] == 0.4    # weight kept
+        assert call("set_link_property_options", {"software": sw, "name": "nope", "mass": 1.0})["_error"]
+        assert call("set_link_property_options", {"software": sw, "name": "LK"})["_error"]
+    sap = fresh("SAP2000")
+    call("define_link_property", {"software": "SAP2000", "name": "LK", "stiffness": {"U1": 1000.0}})
+    ln = sap.LinkObj.AddByPoint(sap.PointObj.names[0], sap.PointObj.names[1], "", False, "LK")[0]
+    pat = sap.LoadPatterns.names[0]
+    r = call("assign_link_load", {"software": "SAP2000", "link_names": [ln], "load_pattern": pat,
+                                  "deformation": {"U1": 0.01}})
+    assert not r.get("_error") and r["not_kept_as_given"] == [], r
+    assert r["read_back"][ln][0]["deformation"] == {"U1": 0.01}
+    r = call("assign_link_load", {"software": "SAP2000", "link_names": [ln], "load_pattern": pat,
+                                  "target_force": {"U1": [25.0, 0.5]}})
+    assert not r.get("_error") and r["read_back"][ln][0]["target_force"] == {"U1": [25.0, 0.5]}, r
+    assert call("assign_link_load", {"software": "SAP2000", "link_names": [ln], "load_pattern": pat})["_error"]
+    assert call("assign_link_load", {"software": "SAP2000", "link_names": [ln], "load_pattern": "nope",
+                                     "deformation": {"U1": 1.0}})["_error"]
+    fresh("ETABS")
+    assert call("assign_link_load", {"software": "ETABS", "link_names": ["1"], "load_pattern": "Dead",
+                                     "deformation": {"U1": 1.0}})["_error"]
+
+
+def test_030_composite_column_and_concrete_shell_design(tmp_path, monkeypatch):
+    """0.30.0 roadmap 8.20: composite column design (E F) and concrete shell design requests (E S F)."""
+    monkeypatch.setenv("CSI_MCP_OUTPUT", str(tmp_path))
+    for sw in ("ETABS", "SAFE"):
+        sap = fresh(sw)
+        r = call("get_design_settings", {"software": sw, "kind": "composite_column"})
+        assert not r.get("_error") and r["code"] == "AISC 360-22", r
+        assert "No strength design combinations" in str(call("run_design", {"software": sw,
+                                                                            "kind": "composite_column"}))
+        r = call("set_design_settings", {"software": sw, "kind": "composite_column",
+                                         "strength_combinations": {"DCON1": True}})
+        assert not r.get("_error") and r["settings_now"]["combinations"]["strength"] == ["DCON1"], r
+        sap.locked = sap.analysed = True
+        r = call("run_design", {"software": sw, "kind": "composite_column"})
+        assert not r.get("_error") and r["code"] == "AISC 360-22", r
+        r = call("get_design_results", {"software": sw, "kind": "composite_column"})
+        assert not r.get("_error") and r["composite_columns"][0]["PRatio"] == "0.4696", r
+        assert r["governing"][0]["ratio"] == 0.4696
+    assert call("get_design_settings", {"software": "SAP2000", "kind": "composite_column"})["_error"]
+    for sw in ("ETABS", "SAP2000", "SAFE"):
+        sap = fresh(sw)
+        assert "No concrete shell design request" in str(call("run_design", {"software": sw,
+                                                                             "kind": "concrete_shell"}))
+        assert call("set_design_settings", {"software": sw, "kind": "concrete_shell", "shell_design_request": {
+            "name": "R1", "groups": ["nope"], "combinations": ["DCON1"]}})["_error"]
+        assert call("set_design_settings", {"software": sw, "kind": "steel_frame", "shell_design_request": {
+            "name": "R1", "groups": ["All"], "combinations": ["DCON1"]}})["_error"]
+        r = call("set_design_settings", {"software": sw, "kind": "concrete_shell", "shell_design_request": {
+            "name": "R1", "groups": ["All"], "combinations": ["DCON1"]}})
+        assert not r.get("_error") and r["done"]["shell_design_request"]["groups"] == ["All"], r
+        assert r["settings_now"]["design_requests"] == [{"name": "R1", "groups": ["All"],
+                                                         "combinations": ["DCON1"]}]
+        r = call("set_design_settings", {"software": sw, "kind": "concrete_shell", "shell_design_request": {
+            "name": "R1", "groups": ["All"], "combinations": ["ENV"]}})           # replaced, not duplicated
+        assert r["settings_now"]["design_requests"][0]["combinations"] == ["ENV"], r
+        sap.locked = sap.analysed = True
+        r = call("run_design", {"software": sw, "kind": "concrete_shell"})
+        assert not r.get("_error"), r
+        r = call("get_design_results", {"software": sw, "kind": "concrete_shell", "names": ["A1"]})
+        assert not r.get("_error"), r
+        rows = r["shell_tables"]["Concrete Shell Design Summary - Eurocode 2-2004"]
+        assert rows == [{"Area": "A1", "Joint": "4", "Ast1": "337", "Ast2": "39.5", "Asb1": "389", "Asb2": "686",
+                         "VRdc": "108.44"}], r
+
+
+def test_030_area_curvature_strain_components():
+    """0.30.0 follow-up: area strain components 4-6 = curvatures 11, 22, 12 (measured, diag_fu30); 7-8 not offered."""
+    from loads87 import AREA_STRAIN
+    assert AREA_STRAIN["curvature_11"] == 4 and AREA_STRAIN["curvature_22"] == 5 and AREA_STRAIN["curvature_12"] == 6
+    assert max(AREA_STRAIN.values()) == 6
+    fresh("SAP2000")
+    pat = "Dead"
+    r = call("assign_strain_or_gravity_load", {"software": "SAP2000", "target_type": "area", "object_names": ["A1"],
+                                               "load_pattern": pat, "load_type": "strain",
+                                               "component": "curvature_12", "value": 0.001, "dry_run": True})
+    assert r.get("dry_run") and "curvature_12" in str(r), r
+    assert call("assign_strain_or_gravity_load", {"software": "SAP2000", "target_type": "frame",
+                                                  "object_names": ["F1"], "load_pattern": pat, "load_type": "strain",
+                                                  "component": "curvature_12", "value": 0.001})["_error"]
+
+
+def test_030_etabs_link_u3_read_from_table(monkeypatch):
+    """0.30.0 follow-up (diag_817b): ETABS 23.2 GetLinear answers U3 = 0; the link table has the stored value."""
+    import fake_csi
+    sap = fresh("ETABS")
+    orig = type(sap.PropLink).GetLinear
+
+    def zero_u3(self, name, *a):
+        o = orig(self, name, *a)
+        ke = list(o[2])
+        ke[2] = 0.0
+        return [o[0], o[1], tuple(ke), *o[3:]]
+    monkeypatch.setattr(type(sap.PropLink), "GetLinear", zero_u3)
+    monkeypatch.setitem(fake_csi.TABLES, "Link Property Definitions - Linear",
+                        (["Name", "StiffU1", "StiffU2", "StiffU3", "DampU3"], [["L3", "100", "200", "300", "0"]]))
+    r = call("define_link_property", {"software": "ETABS", "name": "L3",
+                                      "stiffness": {"U1": 100.0, "U2": 200.0, "U3": 300.0}})
+    assert not r.get("_error") and r["read_back"]["stiffness"]["U3"] == 300.0 and r["read_back"]["u3_from_table"], r

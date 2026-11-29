@@ -1,6 +1,6 @@
 # CSI API capability matrix
 
-Updated 2026-11-29 20:06. Interfaces and methods: tools/gen_api_matrix.py, from the type libraries installed on the PC with the CSI programs (ETABS 23.2, SAP2000 27.1, SAFE 23.3 when dumped on 26 Nov 2026). Full member list with signatures: [api/methods.csv](api/methods.csv); per library: api/<lib>.json; run-time probe: api/runtime_probe.json.
+Updated 2026-11-29 21:23. Interfaces and methods: tools/gen_api_matrix.py, from the type libraries installed on the PC with the CSI programs (ETABS 23.2, SAP2000 27.1, SAFE 23.3 when dumped on 26 Nov 2026). Full member list with signatures: [api/methods.csv](api/methods.csv); per library: api/<lib>.json; run-time probe: api/runtime_probe.json.
 
 Methods per interface in each program's library, and whether the SapModel property that returns it answered at run time (blank model, hidden instance). A method present in SAFE's library is not proof SAFE implements it: check the run-time column and test before relying on it. Column 'used by MCP' = methods of the interface that the MCP actions offered in that program call (tools/gen_coverage.py; per action: [API_COVERAGE.md](API_COVERAGE.md), per method: [api/coverage.csv](api/coverage.csv)).
 
@@ -86,7 +86,7 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cDConcSlabACI318_14 |  | 1 |  | 1 |  |  |
 | cDConcSlabACI318_19 |  | 1 |  | 1 |  |  |
 | cDConcSlabACI318_25 |  | 1 |  | 1 |  |  |
-| cDConcreteShellDesignRequest |  | 9 | 9 | 9 |  |  |
+| cDConcreteShellDesignRequest |  | 9 | 9 | 9 |  | 5 / 5 / 5 |
 | cDStAISC360_05_IBC2006 |  | 4 | 4 | 4 |  |  |
 | cDStAISC360_10 |  | 4 | 4 | 4 |  |  |
 | cDStAISC360_16 |  | 4 | 4 | 4 |  |  |
@@ -154,7 +154,7 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cHelper |  | 11 | 11 | 11 |  |  |
 | cLineElm | LineElm | 16 | 22 | 16 | ok / ok / ok |  |
 | cLinkElm | LinkElm |  | 11 |  | ok / ok / ok |  |
-| cLinkObj | LinkObj | 22 | 32 | 22 | ok / ok / ok | 6 / 6 / 5 |
+| cLinkObj | LinkObj | 22 | 32 | 22 | ok / ok / ok | 6 / 10 / 5 |
 | cLoadCases | LoadCases | 7 | 13 | 7 | ok / ok / ok | 4 / 4 / 4 |
 | cLoadPatterns | LoadPatterns | 11 | 12 | 11 | ok / ok / ok | 9 / 9 / 7 |
 | cMassSource | SourceMass |  | 8 |  |  / ok /  |  / 4 /  |
@@ -179,7 +179,7 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cPropFrame | PropFrame | 105 | 103 | 105 | ok / ok / ok | 24 / 23 / 23 |
 | cPropFrameSDShape |  | 13 | 45 | 13 |  | 2 / 14 / 2 |
 | cPropLineSpring | PropLineSpring | 5 |  | 5 | ok /  / ok | 3 /  / 3 |
-| cPropLink | PropLink | 39 | 41 | 39 | ok / ok / ok | 8 / 8 / 1 |
+| cPropLink | PropLink | 39 | 41 | 39 | ok / ok / ok | 14 / 14 / 1 |
 | cPropMaterial | PropMaterial | 46 | 59 | 46 | ok / ok / ok | 18 / 16 / 18 |
 | cPropMaterialTD |  |  | 8 |  |  |  / 4 /  |
 | cPropPointSpring | PropPointSpring | 7 |  | 7 | ok /  / ok | 3 /  / 3 |
@@ -200,8 +200,8 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cTower | Tower | 8 |  | 8 | ok /  / ok | 8 /  / 0 |
 | cView | View | 2 | 2 | 2 | ok / ok / ok | 1 / 1 / 1 |
 
-- ETABS: 129 interfaces, 1338 methods, 367 used by MCP actions
+- ETABS: 129 interfaces, 1338 methods, 378 used by MCP actions
 
-- SAP2000: 171 interfaces, 2135 methods, 439 used by MCP actions
+- SAP2000: 171 interfaces, 2135 methods, 454 used by MCP actions
 
-- SAFE: 130 interfaces, 1343 methods, 332 used by MCP actions
+- SAFE: 130 interfaces, 1343 methods, 337 used by MCP actions

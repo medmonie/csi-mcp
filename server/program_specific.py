@@ -6,6 +6,8 @@ parameters without a code-neutral default are required. Answers read the definit
 """
 from __future__ import annotations
 
+import contextlib
+
 from typing import Any, Literal
 
 from pydantic import Field, model_validator
@@ -799,7 +801,7 @@ class LinkPropP(_EditP):
 GET6 = ([False] * 6, [False] * 6, [False] * 6, [0.0] * 6, [0.0] * 6)
 
 
-def read_link_prop(sap: Any, name: str) -> dict[str, Any] | None:
+def read_link_prop(sap: Any, name: str, software: str | None = None) -> dict[str, Any] | None:
     t = _try(sap, "PropLink.GetTypeOAPI", name)
     code = int(t[0]) if t else 1
     kind = {v: k for k, v in LINK_TYPES.items()}.get(code, f"type {code}")
@@ -835,7 +837,28 @@ def read_link_prop(sap: Any, name: str) -> dict[str, Any] | None:
     out.update(stiffness={d: float(k) for d, on, fx, k in zip(LDOF, dof, fixed, ke) if on and not fx},
                fixed=[d for d, on, fx in zip(LDOF, dof, fixed) if on and fx],
                damping={d: float(c) for d, on, fx, c in zip(LDOF, dof, fixed, ce) if on and not fx and c})
+    if kind == "linear" and dof[2] and not fixed[2] and not ke[2] and software in ("ETABS", "SAFE"):
+        _etabs_u3_fix(sap, software, name, out)
     return out
+
+
+def _etabs_u3_fix(sap: Any, sw: str, name: str, out: dict[str, Any]) -> None:
+    """Measured (diag_817b): ETABS 23.2 PropLink.GetLinear answers 0 for the U3 stiffness / damping that SetLinear
+    stored; the 'Link Property Definitions - Linear' table has the right values."""
+    try:
+        fields, rows, _ = bridge.read_table(sap, sw, "Link Property Definitions - Linear")
+    except Exception:  # noqa: BLE001 - the getter's value stays
+        return
+    for r in rows:
+        rec = dict(zip(fields, r))
+        if str(rec.get("Name")) == name:
+            with contextlib.suppress(TypeError, ValueError):
+                out["stiffness"]["U3"] = float(rec.get("StiffU3"))
+            with contextlib.suppress(TypeError, ValueError):
+                c = float(rec.get("DampU3") or 0)
+                if c:
+                    out["damping"]["U3"] = c
+            out["u3_from_table"] = True
 
 
 def _close(a: float, b: float) -> bool:
@@ -880,7 +903,7 @@ def define_link_property(p: LinkPropP) -> dict[str, Any]:
                     pts = p.nonlinear[d].points or []
                     api_call(f"PropLink.SetMultiLinearPoints({d})", pl.SetMultiLinearPoints, p.name, i + 1, len(pts),
                              [float(q[1]) for q in pts], [float(q[0]) for q in pts])
-        back = read_link_prop(sap, p.name)
+        back = read_link_prop(sap, p.name, p.software)
     bad = not back or back.get("type") != p.type or sorted(back.get("fixed", [])) != sorted(p.fixed) \
         or any(not _close(back["stiffness"].get(d, 0), v) for d, v in p.stiffness.items())
     if not bad and p.type in ("gap", "hook"):

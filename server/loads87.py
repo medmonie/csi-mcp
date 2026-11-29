@@ -210,9 +210,11 @@ def assign_area_wind_pressure(p: WindPressureP) -> dict[str, Any]:
 # --------------------------------------------------------------------------- SAP2000 strain / deformation / gravity
 
 FRAME_STRAIN = {"axial": 1, "shear_2": 2, "shear_3": 3, "torsion": 4, "curvature_2": 5, "curvature_3": 6}
-# components 1 to 3 are membrane strains 11, 22, 12 in every listing of the API; the order of 4 to 8 (curvatures,
-# transverse shear) could not be confirmed (28 Nov), so they are not offered
-AREA_STRAIN = {"strain_11": 1, "strain_22": 2, "strain_12": 3}
+# components 1 to 3 are membrane strains 11, 22, 12; 4 to 6 curvatures 11, 22, 12 - measured by behaviour (diag_fu30,
+# SAP2000 27.1: cantilever strips along 1 and 2, curvature k gives k L^2 / 2 at the tip, 12 twists the tip); 7 and 8
+# (transverse shear 13 / 23) had no effect even on a thick shell, so they are not offered
+AREA_STRAIN = {"strain_11": 1, "strain_22": 2, "strain_12": 3, "curvature_11": 4, "curvature_22": 5,
+               "curvature_12": 6}
 FRAME_DEF = ("U1", "U2", "U3", "R1", "R2", "R3")
 
 
@@ -243,9 +245,10 @@ class ImposedP(_EditP):
         "(U1 elongation, U2 / U3 shear, R1 twist, R2 / R3 rotation) | gravity: self-weight multipliers [x, y, z] "
         "on these objects only"))
     component: Literal["axial", "shear_2", "shear_3", "torsion", "curvature_2", "curvature_3", "strain_11",
-                       "strain_22", "strain_12"] | None = Field(default=None, description=(
-        "strain: frames axial | shear_2 | shear_3 | torsion | curvature_2 | curvature_3; areas (membrane) strain_11 | "
-        "strain_22 | strain_12"))
+                       "strain_22", "strain_12", "curvature_11", "curvature_22", "curvature_12"] | None = Field(
+        default=None, description=(
+            "strain: frames axial | shear_2 | shear_3 | torsion | curvature_2 | curvature_3; areas strain_11 | "
+            "strain_22 | strain_12 (membrane) | curvature_11 | curvature_22 | curvature_12 (bending, 1 / length)"))
     value: float | None = Field(default=None, description="strain: the strain (or curvature, 1 / length units)")
     deformation: dict[Literal["U1", "U2", "U3", "R1", "R2", "R3"], float] | None = Field(default=None, description=(
         "deformation: {U1: elongation, R3: rotation ...} - lengths in length units, rotations in radians"))

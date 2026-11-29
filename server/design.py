@@ -25,9 +25,15 @@ from db_edit import read_table, write_table
 from model_read import _names, _try
 
 Kind = Literal["steel_frame", "concrete_frame", "concrete_slab", "shear_wall", "composite_beam", "aluminum_frame",
-               "cold_formed_frame"]
+               "cold_formed_frame", "composite_column", "concrete_shell"]
 KIND_PROGRAMS = {"steel_frame": "ESF", "concrete_frame": "ESF", "concrete_slab": "EF", "shear_wall": "E",
-                 "composite_beam": "E", "aluminum_frame": "S", "cold_formed_frame": "S"}
+                 "composite_beam": "E", "aluminum_frame": "S", "cold_formed_frame": "S",
+                 "composite_column": "EF", "concrete_shell": "ESF"}
+# 0.30.0 (roadmap 8.20): DesignCompositeColumn (ETABS / SAFE type libraries; ETABS 23.2 design): GetCode / SetCode,
+# Get/SetComboStrength, Get/SetGroup, StartDesign, GetSummaryResults (Name, n, FrameName, FrameType, DesignSect, Status,
+# PMMCombo, PMMRatio, PRatio, MMajRatio, MMinRatio, VMajCombo, VMajRatio, VMinCombo, VMinRatio, ItemType).
+# DesignConcreteShell (E S F): GetCode / SetCode, DesignRequest (Add / GetRequestList / GetGroupList / GetComboList),
+# StartDesign; no summary call - results come from the program's concrete shell design tables.
 # 0.27.0 (roadmap 8.12): SAP2000 DesignAluminum / DesignColdFormed have the same calls as DesignSteel (type library:
 # GetCode / SetCode, Get/SetComboStrength, Get/SetComboDeflection, Get/SetGroup, StartDesign, GetSummaryResults
 # (Name, n, FrameName, Ratio, RatioType, Location, ComboName, ErrorSummary, WarningSummary, ItemType), VerifyPassed,
@@ -37,20 +43,25 @@ KIND_PROGRAMS = {"steel_frame": "ESF", "concrete_frame": "ESF", "concrete_slab":
 STEEL_LIKE = ("steel_frame", "aluminum_frame", "cold_formed_frame")
 COLL = {"steel_frame": "DesignSteel", "concrete_frame": "DesignConcrete", "concrete_slab": "DesignConcreteSlab",
         "shear_wall": "DesignShearWall", "composite_beam": "DesignCompositeBeam", "aluminum_frame": "DesignAluminum",
-        "cold_formed_frame": "DesignColdFormed"}
+        "cold_formed_frame": "DesignColdFormed", "composite_column": "DesignCompositeColumn",
+        "concrete_shell": "DesignConcreteShell"}
 # ETABS / SAFE: 'Steel Frame Design Preferences - ...'; SAP2000: 'Preferences - Steel Design - ...'
 TABLE_WORDS = {"steel_frame": ("steel frame design", "steel design"),
                "concrete_frame": ("concrete frame design", "concrete design"),
                "concrete_slab": ("concrete slab design", "slab design"),
                "shear_wall": ("shear wall design", "wall design"), "composite_beam": ("composite beam design",),
                "aluminum_frame": ("aluminum design", "aluminum frame design"),
-               "cold_formed_frame": ("cold formed design", "cold-formed design", "cold formed frame design")}
+               "cold_formed_frame": ("cold formed design", "cold-formed design", "cold formed frame design"),
+               "composite_column": ("composite column",),   # key "Composite Column Summary - <code>"
+               "concrete_shell": ("concrete shell design", "shell design")}
 STEEL_RATIO = {1: "PMM", 2: "major shear", 3: "minor shear", 4: "major beam-column capacity", 5: "minor beam-column "
                "capacity", 6: "other"}
-KIND_DOC = ("steel_frame | concrete_frame[[EF: | concrete_slab (strips) | composite_beam]][[E: | shear_wall "
-            "(piers / spandrels)]][[S: | aluminum_frame | cold_formed_frame]]")
+KIND_DOC = ("steel_frame | concrete_frame[[EF: | concrete_slab (strips) | composite_beam | composite_column (filled / "
+            "encased composite columns)]][[E: | shear_wall (piers / spandrels)]][[S: | aluminum_frame | "
+            "cold_formed_frame]] | concrete_shell (shell reinforcement and shear by design request)")
 KIND_OPTIONS = {"concrete_slab": "EF", "composite_beam": "EF", "shear_wall": "E", "aluminum_frame": "S",
-                "cold_formed_frame": "S"}
+                "cold_formed_frame": "S", "composite_column": "EF"}
+COMBO_KINDS = (*STEEL_LIKE, "concrete_frame", "composite_column")
 
 
 def _design(sap: Any, kind: str) -> Any:
@@ -149,6 +160,27 @@ def _combos(sap: Any, kind: str) -> dict[str, Any]:
     return out
 
 
+def shell_requests(sap: Any) -> list[dict[str, Any]]:
+    """Concrete shell design requests: name, groups (area groups designed) and combinations."""
+    req = getattr(getattr(sap, "DesignConcreteShell", None), "DesignRequest", None)
+    if req is None:
+        return []
+    def last(o: Any) -> list[str]:
+        # measured (diag_820, ETABS 23.2 / SAP2000 27.1): count n with an array of n + 1 items, the first None
+        if not o:
+            return []
+        n = int(o[0] or 0)
+        items = list(as_list(o[1]))
+        return [str(x) for x in (items[-n:] if n else []) if x is not None]
+    o = _try(sap, "DesignConcreteShell.DesignRequest.GetRequestList", 0, [])
+    out = []
+    for name in last(o):
+        g = _try(sap, "DesignConcreteShell.DesignRequest.GetGroupList", name, 0, [])
+        c = _try(sap, "DesignConcreteShell.DesignRequest.GetComboList", name, 0, [])
+        out.append({"name": name, "groups": last(g), "combinations": last(c)})
+    return out
+
+
 def read_settings(sap: Any, sw: str, kind: str, units: str) -> dict[str, Any]:
     code = read_code(sap, kind)
     out: dict[str, Any] = {"kind": kind, "code": code, "combinations": _combos(sap, kind),
@@ -160,6 +192,8 @@ def read_settings(sap: Any, sw: str, kind: str, units: str) -> dict[str, Any]:
     if hasattr(obj, "GetResultsAvailable"):
         with contextlib.suppress(Exception):
             out["results_available"] = bool(obj.GetResultsAvailable())
+    if kind == "concrete_shell":
+        out["design_requests"] = shell_requests(sap)
     try:
         t = _one_table(sap, kind, code, "preferences")
         with bridge.units_scope(sap, units):
@@ -197,6 +231,12 @@ class RowUpdateD(Params):
     set: dict[str, str | float | int | bool] = Field(min_length=1, description="field: new value (from the designer)")
 
 
+class ShellRequest(Params):
+    name: str = Field(min_length=1, description="design request name")
+    groups: list[str] = Field(min_length=1, description="area groups to design")
+    combinations: list[str] = Field(min_length=1, description="load combinations to design for")
+
+
 class DesignSetP(_KindP):
     code: str | None = Field(default=None, description=(
         "design code exactly as the designer names it in the request (e.g. 'ACI 318-19', 'AISC 360-16'); never "
@@ -210,7 +250,10 @@ class DesignSetP(_KindP):
         "steel[[S: / aluminum / cold-formed]]: select / deselect combinations for deflection checks"))
     auto_generate_combinations: bool | None = Field(default=None, description=(
         "[[S:SAP2000: let the program generate its default design combinations (only when the designer asks)]]"))
-    design_groups: dict[str, bool] | None = Field(default=None, description="steel[[S: / aluminum / cold-formed]]: groups selected for design")
+    design_groups: dict[str, bool] | None = Field(default=None, description="steel[[S: / aluminum / cold-formed]][[EF: / composite column]]: groups selected for design")
+    shell_design_request: ShellRequest | None = Field(default=None, description=(
+        "concrete_shell: add or replace a design request - the area groups to design and the combinations (from "
+        "the designer)"))
     overwrites: list[RowUpdateD] | None = Field(default=None, max_length=2000, description=(
         "member overwrites in the code's overwrites table: rows matched by fields (e.g. {'UniqueName': '12'}) get "
         "the values given (from the designer)"))
@@ -223,9 +266,11 @@ class DesignSetP(_KindP):
     def _some(self) -> "DesignSetP":
         if not any(v is not None for v in (self.code, self.preferences, self.strength_combinations,
                                            self.deflection_combinations, self.auto_generate_combinations,
-                                           self.design_groups, self.overwrites)):
+                                           self.design_groups, self.overwrites, self.shell_design_request)):
             raise ValueError("give code, preferences, strength_combinations, deflection_combinations, "
-                             "auto_generate_combinations, design_groups and / or overwrites")
+                             "auto_generate_combinations, design_groups, shell_design_request and / or overwrites")
+        if self.shell_design_request is not None and self.kind != "concrete_shell":
+            raise ValueError("shell_design_request is for kind concrete_shell")
         return self
 
 
@@ -267,6 +312,19 @@ def _apply_design_settings(p: "DesignSetP", sap: Any, obj: Any, before: dict[str
         for name, on in (sel or {}).items():
             api_call(f"{COLL[p.kind]}.{meth}('{name}')", getattr(obj, meth), name, bool(on))
             applied.append(f"{meth} {name} {bool(on)}")
+    if p.shell_design_request is not None:
+        rq = p.shell_design_request
+        req = obj.DesignRequest
+        if rq.name in [r["name"] for r in before.get("design_requests", [])]:
+            api_call("DesignConcreteShell.DesignRequest.Delete", req.Delete, rq.name)
+        api_call("DesignConcreteShell.DesignRequest.Add", req.Add, rq.name, list(rq.groups), list(rq.combinations),
+                 False, [])
+        applied.append(f"shell design request {rq.name}")
+        got = next((r for r in shell_requests(sap) if r["name"] == rq.name), None)
+        if not got or sorted(got["groups"]) != sorted(rq.groups) or sorted(got["combinations"]) != sorted(
+                rq.combinations):
+            raise CSIValidationError(f"Shell design request '{rq.name}' reads back as {got}.")
+        done["shell_design_request"] = got
     with bridge.units_scope(sap, p.units):
         if p.preferences:
             key = read_settings(sap, p.software, p.kind, p.units).get("preferences_table") or pref_key
@@ -324,6 +382,17 @@ def set_design_settings(p: DesignSetP) -> dict[str, Any]:
         if unknown:
             raise CSIValidationError(f"{label}: not combinations in the model: {unknown}",
                                      hint=f"Combinations: {sorted(combos_all)[:40]}")
+    if p.shell_design_request is not None:
+        rq = p.shell_design_request
+        unknown = sorted(set(rq.combinations) - combos_all)
+        if unknown:
+            raise CSIValidationError(f"shell_design_request: not combinations in the model: {unknown}",
+                                     hint=f"Combinations: {sorted(combos_all)[:40]}")
+        groups = set(bridge.name_list(sap, "GroupDef"))
+        unknown = sorted(set(rq.groups) - groups)
+        if unknown:
+            raise CSIValidationError(f"shell_design_request: groups not defined: {unknown}",
+                                     hint=f"Groups: {sorted(groups)[:40]}")
     if p.deflection_combinations and not hasattr(obj, "SetComboDeflection"):
         raise CSIValidationError("Deflection combinations are a steel-frame setting here.")
     pref_key = before.get("preferences_table")
@@ -339,7 +408,8 @@ def set_design_settings(p: DesignSetP) -> dict[str, Any]:
     plan = {"kind": p.kind, "code_before": before["code"], "code_wanted": p.code,
             "preferences": p.preferences, "strength_combinations": p.strength_combinations,
             "deflection_combinations": p.deflection_combinations, "design_groups": p.design_groups,
-            "overwrites": len(p.overwrites or []), "auto_generate_combinations": p.auto_generate_combinations}
+            "overwrites": len(p.overwrites or []), "auto_generate_combinations": p.auto_generate_combinations,
+            **({"shell_design_request": p.shell_design_request.model_dump()} if p.shell_design_request else {})}
     if p.dry_run:
         return _dry(plan, preferences_table=pref_key)
     snap = _take_snapshot(p.software, sap, "before_design_settings") if p.snapshot else None
@@ -390,7 +460,11 @@ def run_design(p: RunDesignP) -> dict[str, Any]:
     if not settings["code"] and p.kind != "concrete_slab":
         raise CSIValidationError("No design code is set in the model for this design kind.",
                                  hint="Ask the designer which code to use, then set_design_settings code.")
-    no_combos = p.kind in (*STEEL_LIKE, "concrete_frame") and not settings["combinations"].get("strength")
+    no_combos = p.kind in COMBO_KINDS and not settings["combinations"].get("strength")
+    if p.kind == "concrete_shell" and not settings.get("design_requests"):
+        raise CSIValidationError("No concrete shell design request is defined (which area groups to design for "
+                                 "which combinations).", hint="Ask the designer, then set_design_settings "
+                                 "shell_design_request {name, groups, combinations}.")
     if no_combos and not p.program_default_combinations:
         raise CSIValidationError("No strength design combinations are selected.",
                                  hint="Ask the designer which combinations to design for (set_design_settings "
@@ -415,7 +489,17 @@ def run_design(p: RunDesignP) -> dict[str, Any]:
         raise CSIValidationError(f"{COLL[p.kind]}.{meth} is not in this program's API.")
     import time
     t0 = time.perf_counter()
-    api_call(f"{COLL[p.kind]}.{meth}", getattr(obj, meth))
+    try:
+        api_call(f"{COLL[p.kind]}.{meth}", getattr(obj, meth))
+    except CSIApiError as exc:
+        if p.kind == "concrete_shell" and p.software == "ETABS":
+            # measured (diag_820): ETABS 23.2 DesignConcreteShell.StartDesign returns 1 on CSI's own verification
+            # model (EN 2-2004 Example 001, its design request, after a clean analysis)
+            raise CSIValidationError(
+                "ETABS 23.2 refuses concrete shell design through its API (StartDesign returns an error, also on "
+                "CSI's own verification model).", hint="Run Design > Concrete Shell Design in ETABS; "
+                "get_design_results kind concrete_shell then reads its result tables.") from exc
+        raise
     out: dict[str, Any] = {**plan, "runtime_seconds": round(time.perf_counter() - t0, 2)}
     with contextlib.suppress(Exception):
         used = _combos(sap, p.kind)
@@ -504,6 +588,16 @@ def frame_ratios(kind: str, rows: dict[str, list[dict[str, Any]]]) -> dict[str, 
     if kind in STEEL_LIKE:
         for r in rows.get("steel", []):
             out[r["Frame"]] = max(out.get(r["Frame"], 0.0), r["Ratio"])
+    elif kind == "composite_column":
+        for r in rows.get("composite_columns", []):
+            key = str(r.get("UniqueName") or r.get("Label") or r.get("Frame") or "?")
+            vals = []
+            for k, v in r.items():
+                if "ratio" in k.lower():
+                    with contextlib.suppress(TypeError, ValueError):
+                        vals.append(float(v))
+            if vals:
+                out[key] = max(out.get(key, 0.0), *vals)
     else:
         for r in rows.get("columns", []):
             if r["PMMRatio"] > 0:
@@ -512,7 +606,8 @@ def frame_ratios(kind: str, rows: dict[str, list[dict[str, Any]]]) -> dict[str, 
 
 
 class ResultsP(_KindP):
-    names: list[str] | None = Field(default=None, max_length=5000, description="frames; default all frames")
+    names: list[str] | None = Field(default=None, max_length=5000, description=(
+        "frames (concrete_shell: areas); default all"))
     group: str | None = Field(default=None, description="or a group's frames")
     tables: bool = Field(default=False, description="also list the program's design result tables available now")
     export: Literal["none", "csv", "xlsx"] = Field(default="none", description="write the full results to a file")
@@ -541,24 +636,70 @@ def punching_results(sap: Any, sw: str) -> list[dict[str, Any]]:
     return out
 
 
+def composite_column_results(sap: Any, sw: str, code: str | None, names: list[str] | None) -> list[dict[str, Any]]:
+    """Composite column results from the program's 'Composite Column Summary - <code>' table: measured (diag_820,
+    ETABS 23.2) DesignCompositeColumn.GetSummaryResults returns no frame names and zero / wrong ratios."""
+    rows: list[dict[str, Any]] = []
+    for t in design_tables(sap, "composite_column", code, "results"):
+        if "summary" not in t["key"].lower():
+            continue
+        try:
+            fields, raw, _ = bridge.read_table(sap, sw, t["key"])
+        except (CSIError, COMError):
+            continue
+        for r in raw:
+            rec = dict(zip(fields, r))
+            if names and not any(str(rec.get(k)) in names for k in ("UniqueName", "Label", "Frame", "Column")
+                                 if k in rec):
+                continue
+            rec["_table"] = t["key"]
+            rows.append(rec)
+    return rows
+
+
+def shell_results(sap: Any, sw: str, kind_code: str | None, names: list[str] | None, max_tables: int = 12
+                  ) -> dict[str, list[dict[str, Any]]]:
+    """Concrete shell design results from the program's design tables (no API summary call), per table; rows of
+    the given areas only when names are given."""
+    out = {}
+    for t in design_tables(sap, "concrete_shell", kind_code, "results")[:max_tables]:
+        try:
+            fields, raw, _ = bridge.read_table(sap, sw, t["key"])
+        except (CSIError, COMError):
+            continue
+        rows = [dict(zip(fields, r)) for r in raw]
+        if names:
+            keys = ("Area", "AreaElem", "Shell", "ShellElem", "UniqueName", "Label")
+            rows = [r for r in rows if any(str(r.get(k)) in names for k in keys if k in r)]
+        out[t["key"]] = rows
+    return out
+
+
 def gather_results(sap: Any, sw: str, kind: str, names: list[str] | None, group: str | None,
                    units: str) -> dict[str, Any]:
     if names:
-        missing = sorted(set(names) - set(_names(sap, "FrameObj")))
+        coll = "AreaObj" if kind == "concrete_shell" else "FrameObj"
+        missing = sorted(set(names) - set(_names(sap, coll)))
         if missing:
-            raise CSIValidationError(f"Not frames in the model: {missing[:20]}.")
+            raise CSIValidationError(f"Not {'areas' if kind == 'concrete_shell' else 'frames'} in the model: "
+                                     f"{missing[:20]}.")
     if group:
         groups = bridge.name_list(sap, "GroupDef")
         if group not in groups:
             raise CSIValidationError(f"Group '{group}' is not defined.", hint=f"Groups: {groups[:30]}")
     calls = _targets_calls(names or None, group)
     out: dict[str, Any] = {"kind": kind, "code": read_code(sap, kind), "units": describe_units(units),
-                           "combinations": _combos(sap, kind) if kind in (*STEEL_LIKE, "concrete_frame") else {}}
+                           "combinations": _combos(sap, kind) if kind in COMBO_KINDS else {}}
     with bridge.units_scope(sap, units):
         if kind in STEEL_LIKE:
             out["steel"] = steel_results(sap, calls, COLL[kind])
         elif kind == "concrete_frame":
             out["beams"], out["columns"] = concrete_results(sap, calls)
+        elif kind == "composite_column":
+            out["composite_columns"] = composite_column_results(sap, sw, out["code"], names)
+        elif kind == "concrete_shell":
+            out["shell_tables"] = shell_results(sap, sw, out["code"], names)
+            out["design_requests"] = shell_requests(sap)
         elif kind == "concrete_slab":
             o = _try(sap, "DesignConcreteSlab.GetSummaryResultsFlexureAndShear", *([[]] * 15))
             keys = ("Story", "Strip", "Span", "Location", "FTopCombo", "FTopMoment", "FTopArea", "FBotCombo",
@@ -576,7 +717,8 @@ def gather_results(sap: Any, sw: str, kind: str, names: list[str] | None, group:
 @action("get_design_results", "Design results per member from the program's design (run_design first): steel D/C "
         "ratios with type, location, governing combination, design section, errors / warnings; concrete beam "
         "rebar areas (top, bottom, shear, torsion) and column PMM area or D/C ratio and shear rebar[[EF:; slab "
-        "strip flexure and shear, and punching shear]][[E:; shear wall piers]]. States the code, combinations and units; exports to "
+        "strip flexure and shear, and punching shear; composite column PMM / axial / moment / shear ratios]][[E:; "
+        "shear wall piers]]; concrete shell reinforcement and shear from the program's shell design tables. States the code, combinations and units; exports to "
         "CSV / XLSX.", "Design", "read", ResultsP,
         options={"kind": KIND_OPTIONS})
 def get_design_results(p: ResultsP) -> dict[str, Any]:
@@ -591,7 +733,7 @@ def get_design_results(p: ResultsP) -> dict[str, Any]:
         if not ok:
             raise CSIValidationError("No design results: run_design first (after the analysis).")
     data = gather_results(sap, p.software, p.kind, p.names, p.group, p.units)
-    lists = [k for k in ("steel", "beams", "columns", "strips", "piers") if k in data]
+    lists = [k for k in ("steel", "beams", "columns", "strips", "piers", "composite_columns") if k in data]
     out: dict[str, Any] = {k: v for k, v in data.items() if k not in lists}
     files = []
     for k in lists:
@@ -607,6 +749,14 @@ def get_design_results(p: ResultsP) -> dict[str, Any]:
         top = sorted(ratios.items(), key=lambda kv: -kv[1])
         out["governing"] = [{"frame": f, "ratio": round(r, 4)} for f, r in top[:20]]
         out["over_1"] = [f for f, r in top if r > 1.0][:200]
+    if "shell_tables" in data:
+        st = data["shell_tables"]
+        out["shell_tables"] = {k: v[:p.max_rows] for k, v in st.items()}
+        out["shell_rows"] = {k: len(v) for k, v in st.items()}
+        if p.export != "none":
+            for k, v in st.items():
+                if v:
+                    files.append(str(safety.export_frame(pd.DataFrame(v), f"{p.software}_shell_{k[:40]}", p.export)))
     if files:
         out["export_paths"] = files
     if p.tables:
