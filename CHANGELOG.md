@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.29.1 - 2026-11-29
+
+- run_analysis now reports the solver log's warnings (`analysis_log`: count, first messages, negative eigenvalues)
+  when the log is not clean, e.g. "the structure is unstable or ill-conditioned". Every case can still finish on such
+  a model, so the answer no longer stays silent. Its description also says that a visible program can stop on warning
+  messages that someone must close.
+- assign_special_load refuses solid_temperature with the measured reason. SAP2000 27.1 stores a solid temperature
+  load set through the API (return code 0), but every analysis then stops on the message "Error in creating Analysis
+  Model - Solid Load Assigns" (diag_818: with and without auto mesh, with a joint pattern, with a thermal
+  coefficient; reported by the user from the 0.29.0 live test). Pressure, springs and meshing on solids are clean.
+- live_818 models made stable: the solid on surface springs runs with translations only (the spring links added
+  rotations a solid has no stiffness for, and SAP2000 stopped on warning messages during the 0.29.0 test, reported by
+  the user); the ETABS / SAFE added-mass model is fixed, not pinned (a frame pinned at both ends can spin about its
+  axis).
+
 ## 0.29.0 - 2026-11-29
 
 Roadmap 8.18: assignments and loads the CSI verification examples use (module sap818.py). Tested live 29 Nov:

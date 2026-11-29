@@ -6,7 +6,7 @@
 - set_material_orthotropic: directional elastic properties E1-E3, nu12/nu13/nu23, a1-a3, G12/G13/G23 (E S F).
 - define_plane_section: plane stress / plane strain and axisymmetric solid (asolid) sections (SAP2000).
 - assign_solid_properties: solid local axes, automatic mesh, surface springs (SAP2000).
-- assign_special_load: pore pressure (areas / solids), rotate load (asolids), solid surface pressure and temperature,
+- assign_special_load: pore pressure (areas / solids), rotate load (asolids), solid surface pressure (temperature refused),
   link / solid gravity load multipliers (SAP2000).
 - assign_link_local_axes: link local axis angle (E S F).
 Every value comes from the designer (D1). Every action: dry_run, snapshot, read-back, not_kept_as_given.
@@ -444,7 +444,7 @@ class SpecialLoadP(_EditP):
     load_type: Literal["pore_pressure", "rotate", "solid_surface_pressure", "solid_temperature", "gravity"] = Field(
         description=("pore_pressure (areas: plane / asolid, or solids; value x joint pattern) | rotate (asolid areas: "
                      "angular velocity, rad / time) | solid_surface_pressure (face, value x joint pattern) | "
-                     "solid_temperature (temperature change x joint pattern) | gravity (links / solids: "
+                     "solid_temperature (refused: SAP2000 27.1 cannot analyse it, see below) | gravity (links / solids: "
                      "acceleration multipliers x, y, z of their own weight)"))
     object_type: Literal["area", "solid", "link"] = Field(description="the objects loaded")
     names: list[str] | None = Field(default=None, max_length=MAX, description="object names")
@@ -459,6 +459,15 @@ class SpecialLoadP(_EditP):
 
     @model_validator(mode="after")
     def _check(self) -> "SpecialLoadP":
+        if self.load_type == "solid_temperature":
+            # live 29 Nov (diag_818, five variants): SolidObj.SetLoadTemperature returns 0 and the load is stored,
+            # but every analysis then stops on "Error in creating Analysis Model - Solid Load Assigns" (with or
+            # without auto mesh, a joint pattern or a thermal coefficient) while the API still reports success
+            raise ValueError("solid_temperature is refused: SAP2000 27.1 stores a solid temperature load set "
+                             "through the API, but then cannot create the analysis model ('Error in creating "
+                             "Analysis Model - Solid Load Assigns', a message that stops the run) although the API "
+                             "reports success. Assign it in SAP2000 itself (Assign > Solid Loads > Temperature) "
+                             "and check that the model still runs.")
         need = {"pore_pressure": ("area", "solid"), "rotate": ("area",), "solid_surface_pressure": ("solid",),
                 "solid_temperature": ("solid",), "gravity": ("link", "solid")}[self.load_type]
         if self.object_type not in need:
@@ -492,7 +501,8 @@ def _special_read(sap: Any, coll: str, method: str, n: str, value_at: int) -> li
 
 
 @action("assign_special_load", "[[S: Loads of planes, asolids, solids and links: pore pressure, rotate (asolid "
-        "angular velocity), solid surface pressure and temperature (each optionally x a joint pattern), gravity "
+        "angular velocity), solid surface pressure (optionally x a joint pattern; solid temperature is refused - SAP2000 "
+        "27.1 cannot analyse it when set through the API), gravity "
         "multipliers on links / solids. Values from the designer. Answers with the loads read back.]]", "Loads",
         "edit", SpecialLoadP, programs="S")
 def assign_special_load(p: SpecialLoadP) -> dict[str, Any]:

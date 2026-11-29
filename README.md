@@ -16,7 +16,7 @@ program**, each with one tool named after it: **`etabs(action, params)`, `sap200
 | ETABS | 23.2.0 | OK | OK |
 | SAFE | 23.3.2 | OK | OK |
 
-Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.29.0
+Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.29.1
 (roadmap Phases 0-2 with V1 verification: 238 / 238 values match CSI's published results: foundation, full model read, results depth; report stages R1-R3; Phase 3 first batch:
 area mesh, joint patterns, area loads; 0.7.0: one server per program; 0.8.0: definitions - materials, sections,
 springs, patterns, cases, combinations, mass source; 0.9.0: objects - points, frames, areas, their assignments,
@@ -42,7 +42,7 @@ file list, Windows stdout handle; 0.26.0 roadmap 8.14 / 8.15: API coverage per a
 read-only raw API action call_api_read, JSON-RPC batches accepted; 0.27.0 roadmap 8.8 / 8.12 / 8.13 / 8.16, tested live: 8.8 typed
 results (links, velocities / accelerations, shell joint forces, assembled mass, generalized displacements, SAP2000 solids),
 8.12 SAP2000 aluminum / cold-formed design, 8.13 solver options / delete results / analysis elements, 8.16 V3 first
-batch and the V5 regression runner, follow-ups (ETABS grounded links refused with a reason, edge constraint copied by area divide / merge, cold-formed C section); 0.28.0 roadmap 8.19: absolute displacements, layered shell stresses, panel zone forces / deformations, section cuts in design convention, modal load participation, and get_design_forces (the forces each design check uses); V3 batch 2 (176 checks on 60 CSI example models). 0.29.0 roadmap 8.18: partial fixity (release springs), added mass, orthotropic materials, link local axes (all where the program has them); SAP2000 line springs, P-delta force, frame auto mesh, plane stress / strain and asolid sections, solid local axes / mesh / surface springs, pore pressure, rotate, solid surface pressure and temperature loads, plane / asolid stresses.
+batch and the V5 regression runner, follow-ups (ETABS grounded links refused with a reason, edge constraint copied by area divide / merge, cold-formed C section); 0.28.0 roadmap 8.19: absolute displacements, layered shell stresses, panel zone forces / deformations, section cuts in design convention, modal load participation, and get_design_forces (the forces each design check uses); V3 batch 2 (176 checks on 60 CSI example models). 0.29.0 roadmap 8.18: partial fixity (release springs), added mass, orthotropic materials, link local axes (all where the program has them); SAP2000 line springs, P-delta force, frame auto mesh, plane stress / strain and asolid sections, solid local axes / mesh / surface springs, pore pressure, rotate, solid surface pressure and temperature loads, plane / asolid stresses. 0.29.1: run_analysis reports the solver log's warnings (unstable / ill-conditioned models); solid temperature loads refused (SAP2000 27.1 cannot analyse them when set through the API).
 
 ## Install
 
@@ -286,6 +286,8 @@ program is waiting to be closed.
 - 0.29.0: SAP2000 orthotropic Poisson convention is eps22 = -u12 s11 / E2 (the lateral strain uses E2). SAP2000 27.1
   `FrameObj.GetPDeltaForce` returns the forces with an empty direction array, None as csys and return code 1; `PropArea.GetAsolid`
   answers arc 0.25 whatever was set (0 and 30 tried), so the arc cannot be confirmed through the API.
+  `SolidObj.SetLoadTemperature` returns 0 and stores the load, but SAP2000 27.1 then stops every analysis on "Error in
+  creating Analysis Model - Solid Load Assigns" (the API still reports success), so it is refused.
   `SolidObj.SetSpring` SpringLocalOneType 1 is parallel to a local axis; 2 is normal to the face. ETABS 23.2 reads a
   frame's added mass back but leaves it out of the assembled joint masses (area added mass is included). SAFE
   assembles vertical mass only.

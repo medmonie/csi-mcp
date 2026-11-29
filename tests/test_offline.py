@@ -2715,7 +2715,7 @@ def test_029_orthotropic_plane_solid_loads(tmp_path, monkeypatch):
     pat = sap.LoadPatterns.names[0]
     for lt, ot, nm, extra in (("pore_pressure", "area", a1, {}), ("rotate", "area", a1, {}),
                               ("solid_surface_pressure", "solid", "SO1", {"face": 2}),
-                              ("solid_temperature", "solid", "SO2", {}), ("pore_pressure", "solid", "SO2", {})):
+                              ("pore_pressure", "solid", "SO2", {})):
         r = call("assign_special_load", {"software": "SAP2000", "load_type": lt, "object_type": ot, "names": [nm],
                                          "load_pattern": pat, "value": 12.5, **extra})
         assert not r.get("_error") and r["not_kept_as_given"] == [], (lt, r)
@@ -2723,6 +2723,9 @@ def test_029_orthotropic_plane_solid_loads(tmp_path, monkeypatch):
     r = call("assign_special_load", {"software": "SAP2000", "load_type": "gravity", "object_type": "solid",
                                      "names": ["SO1"], "load_pattern": pat, "multipliers": [0, 0, -1]})
     assert not r.get("_error"), r
+    r = call("assign_special_load", {"software": "SAP2000", "load_type": "solid_temperature", "object_type": "solid",
+                                     "names": ["SO2"], "load_pattern": pat, "value": 20.0})
+    assert r.get("_error") and "Solid Load Assigns" in str(r), r       # SAP2000 27.1 cannot analyse it (live)
     assert call("assign_special_load", {"software": "SAP2000", "load_type": "rotate", "object_type": "solid",
                                         "names": ["SO1"], "load_pattern": pat, "value": 1.0})["_error"]
     assert call("assign_special_load", {"software": "SAP2000", "load_type": "pore_pressure", "object_type": "area",
@@ -2746,3 +2749,22 @@ def test_029_link_axes_and_plane_results(tmp_path, monkeypatch):
                              "load_cases_or_combos": ["Dead"]})
     assert not r.get("_error") and r["governing"]["S11"]["max"] == 50.0, r
     assert call("get_results", {"software": "ETABS", "result_type": "area_stresses_plane"})["_error"]
+
+
+def test_029_run_analysis_reports_log_warnings(tmp_path):
+    """0.29.0: run_analysis adds the solver log's warnings (live 29 Nov: an unstable solid model stopped SAP2000 on
+    warning messages while every case still finished)."""
+    import actions
+    model = tmp_path / "m.sdb"
+    model.write_text("x")
+    assert actions._log_summary(str(model)) is None                       # no log
+    (tmp_path / "m.LOG").write_text(
+        " B E G I N   A N A L Y S I S    2026/11/29\n\n * * * W A R N I N G * * *\n"
+        " THE STRUCTURE IS UNSTABLE OR ILL-CONDITIONED !!\n CHECK THE STRUCTURE CAREFULLY FOR:\n\n"
+        "    NUMBER OF NEGATIVE EIGENVALUES         =           0,  OK.\n"
+        " A N A L Y S I S   C O M P L E T E    2026/11/29\n")
+    s = actions._log_summary(str(model))
+    assert s and s["warnings"] == 1 and "UNSTABLE" in s["messages"][0]
+    (tmp_path / "m.LOG").write_text(" A N A L Y S I S   C O M P L E T E    2026/11/29\n"
+                                    "    NUMBER OF NEGATIVE EIGENVALUES         =           0,  OK.\n")
+    assert actions._log_summary(str(model)) is None                       # clean log

@@ -16,7 +16,7 @@ kN, m. E = 2.5e7, nu = 0.2 unless stated; shear deformation off (shear area modi
    p a^2 / 3 at r = 1): top U3 = -p h / E = -4e-5, outer U1 = nu p a / E = 8e-6, |stress| max = 1000.
 7. Solid on surface springs (SAP2000): cube 1 m, bottom face (5) spring k = 1e4 kN/m3, top face (6) pressure
    p = 100: top settlement p / k + p h / E = 0.010004.
-8. Read-backs: frame auto mesh, solid local axes and auto mesh, pore pressure / rotate / solid temperature, link local
+8. Read-backs: frame auto mesh, solid local axes and auto mesh, pore pressure / rotate (solid temperature refused), link local
    axes (SAP2000, ETABS), orthotropic material in ETABS / SAFE.
 """
 import os
@@ -122,7 +122,8 @@ def added_mass(sw):
         show("slab mass 0", "assign_area_properties", {**S, "area_names": [an],
                                                        "modifiers": [1] * 8 + [0, 0]}, limit=200)
     pts = [p for v in f.values() for p in v] + (ar["created"][0]["points"] if ok(ar) else [])
-    show("supports", "assign_point_properties", {**S, "point_names": pts, "restraint": "pinned"}, limit=200)
+    # fixed, not pinned: a frame pinned at both ends can spin about its own axis (an "unstable" warning)
+    show("supports", "assign_point_properties", {**S, "point_names": pts, "restraint": "fixed"}, limit=200)
     if f:
         r = show("frame mass", "assign_added_mass", {**S, "units": U, "frame_names": ["M"], "mass_per_length": 2.0},
                  limit=500)
@@ -325,10 +326,16 @@ def solid_spring(sw):
                                                      "face": 6, "value": 100.0}, limit=500)
     check("SAP2000: surface pressure face 6 read back", ok(r) and r.get("not_kept_as_given") == [], r)
     pattern(S, "TMP")
-    r = show("temperature (read back only)", "assign_special_load", {**S, "units": U, "load_type": "solid_temperature",
-                                                                     "object_type": "solid", "names": ["CU"],
-                                                                     "load_pattern": "TMP", "value": 20.0}, limit=500)
-    check("SAP2000: solid temperature 20 read back", ok(r) and r.get("not_kept_as_given") == [], r)
+    # refused: SAP2000 27.1 stores it but then stops every run on "Error in creating Analysis Model - Solid Load
+    # Assigns" (diag_818); the refusal must leave the model without the load
+    r = show("temperature (refused)", "assign_special_load", {**S, "units": U, "load_type": "solid_temperature",
+                                                              "object_type": "solid", "names": ["CU"],
+                                                              "load_pattern": "TMP", "value": 20.0},
+             expect_error=True, limit=500)
+    check("SAP2000: solid temperature refused with the measured reason", "Solid Load Assigns" in str(r), r)
+    # solids carry no rotations, but the surface-spring links add rotational DOFs: without this SAP2000 warns
+    # "unstable or ill-conditioned" (and stops on a message in its window)
+    show("translations only", "set_analysis_options", {**S, "active_dof": ["UX", "UY", "UZ"]}, limit=300)
     run_only(S, ["PR"])
     d = show("disp", "get_results", {**S, "units": U, "result_type": "joint_displacements",
                                      "load_cases_or_combos": ["PR"], "max_rows": 500, "export": "none"}, limit=600)

@@ -717,8 +717,11 @@ def set_analysis_options(p: AnalysisOptionsP) -> dict[str, Any]:
     return {**plan, "after": after, "model_was_unlocked": was_locked, **extra}
 
 
-@action("run_analysis", "Save, run the analysis of every case set to run, and report runtime and the status of "
-        "each case. Blocks until the solver finishes.", "Analysis", "edit", AnalysisP, long_running=True)
+@action("run_analysis", "Save, run the analysis of every case set to run, and report runtime, the status of "
+        "each case and the warnings in the solver log (e.g. an unstable or ill-conditioned structure). Blocks until "
+        "the solver finishes; if the program window is visible and the model is unstable, the program can show "
+        "warning messages that someone must close before the run returns.", "Analysis", "edit", AnalysisP,
+        long_running=True)
 def run_analysis(p: AnalysisP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     flags = api_call("Analyze.GetRunCaseFlag", sap.Analyze.GetRunCaseFlag)
@@ -758,6 +761,9 @@ def run_analysis(p: AnalysisP) -> dict[str, Any]:
     result = {"model_file": path, "saved_before_run": p.save_before_run, "runtime_seconds": round(runtime, 2),
               "cases_set_to_run": to_run, "case_status_counts": dict(Counter(status.values())),
               "problem_cases": problems, "model_locked_after_run": bridge.is_locked(sap)}
+    log = _log_summary(path)
+    if log:
+        result["analysis_log"] = log
     if snap:
         result["snapshot"] = snap
     if run_error or problems:
@@ -765,6 +771,30 @@ def run_analysis(p: AnalysisP) -> dict[str, Any]:
                       hint="Read the analysis log (.LOG next to the model) for instabilities or missing definitions.")
         raise ActionFailed(result)
     return result
+
+
+def _log_summary(model_path: str | None) -> dict[str, Any] | None:
+    """Warnings from <model>.LOG after a run (None when the log is clean or missing): an unstable model still
+    finishes, so the run answer says so instead of staying silent."""
+    if not model_path:
+        return None
+    try:
+        from pathlib import Path
+        from results import parse_log
+        log = Path(model_path).with_suffix(".LOG")
+        if not log.is_file():
+            log = Path(model_path).with_suffix(".log")
+        if not log.is_file():
+            return None
+        info = parse_log(log.read_text(encoding="utf-8", errors="replace"), max_lines=5)
+    except Exception:  # noqa: BLE001 - the log is a diagnostic extra, never a reason to fail the run
+        return None
+    if not info.get("warnings") and info.get("stable") is not False:
+        return None
+    return {"warnings": info.get("warnings"), "negative_eigenvalues": info.get("negative_eigenvalues"),
+            "messages": [m["text"][:200] for m in info.get("messages", []) if m["kind"] != "INFO"][:3],
+            "hint": "Read get_analysis_log for the full log; an unstable or ill-conditioned structure can give "
+                    "unreliable results even when every case finished."}
 
 
 def _selection(sap: Any, names: list[str] | None) -> tuple[list[str], list[str]]:
