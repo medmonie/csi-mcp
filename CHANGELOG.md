@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.29.0 - 2026-11-29
+
+Roadmap 8.18: assignments and loads the CSI verification examples use (module sap818.py). Tested live 29 Nov:
+live_818 (38 hand checks in SAP2000, ETABS, SAFE: tip U3 0.002952 with a root spring, line spring settlement 0.025,
+P-delta string sag 0.098 vs 0.1, orthotropic plane stress S11 1000, asolid U3 -4e-5, solid on springs 0.010004).
+- assign_frame_advanced: partial fixity (end release springs, E S F); line springs, P-delta force (tension
+  stiffening) and automatic subdivision (SAP2000).
+- assign_added_mass: mass per length on frames, mass per area on areas (E S F).
+- set_material_orthotropic: E1-E3, nu12 / nu13 / nu23, a1-a3, G12 / G13 / G23 (E S F).
+- define_plane_section: plane stress / plane strain / asolid sections (SAP2000).
+- assign_solid_properties: solid local axes, automatic mesh, surface springs (SAP2000).
+- assign_special_load: pore pressure (areas / solids), rotate (asolids), solid surface pressure and temperature (x a
+  joint pattern), link / solid gravity multipliers (SAP2000).
+- assign_link_local_axes (E S F); get_results area_stresses_plane (SAP2000 plane / asolid stresses).
+- Measured: SAP2000 orthotropic lateral strain uses E2 (eps22 = -u12 s11 / E2); GetPDeltaForce answers return code 1
+  with the forces (read raw); GetAsolid answers arc 0.25 whatever was set (arc reported as not confirmed); solid
+  surface springs need SpringLocalOneType 2 (normal to face); ETABS 23.2 leaves a frame's added mass out of the
+  assembled joint masses; SAFE assembles vertical mass only.
+
 ## 0.28.0 - 2026-11-29
 
 Roadmap 8.19 (results the API has that get_results did not read) and design forces. Tested live 29 Nov (live_819):

@@ -2651,3 +2651,98 @@ def test_028_design_forces(tmp_path, monkeypatch):
     assert not r.get("_error") and r["governing"]["M3"]["max"] == 300.0
     assert r["governing"]["M3"]["max_at"]["Location"] == "Bottom", r
     assert call("get_design_forces", {"software": "ETABS", "kind": "pier", "group": "G"})["_error"]
+
+
+def test_029_frame_advanced_and_mass(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSI_MCP_OUTPUT", str(tmp_path))
+    sap = fresh("SAP2000")
+    fr = sap.FrameObj.names[0]
+    r = call("assign_frame_advanced", {"software": "SAP2000", "frame_names": [fr],
+                                       "partial_fixity": {"i": {"R3": 5000.0}, "j": {"U2": 100.0}},
+                                       "line_spring": {"direction": "U2", "stiffness": 250.0},
+                                       "pdelta_force": {"force": 40.0}, "auto_mesh": {"segments": 4}})
+    assert not r.get("_error") and r["not_kept_as_given"] == [], r
+    b = r["read_back"][fr]
+    assert b["release_springs"] == {"i": {"R3": 5000.0}, "j": {"U2": 100.0}}
+    assert b["line_springs"][0]["stiffness"] == 250.0 and b["line_springs"][0]["direction"] == 2
+    assert b["pdelta_forces"][0]["force"] == 40.0 and b["auto_mesh"]["segments"] == 4
+    assert call("assign_frame_advanced", {"software": "SAP2000", "frame_names": [fr],
+                                          "partial_fixity": {"k": {"R3": 1.0}}})["_error"]
+    assert call("assign_frame_advanced", {"software": "SAP2000", "frame_names": [fr]})["_error"]
+    for sw in ("ETABS", "SAFE"):
+        s2 = fresh(sw)
+        f2 = s2.FrameObj.names[0]
+        assert call("assign_frame_advanced", {"software": sw, "frame_names": [f2],
+                                              "pdelta_force": {"force": 1.0}})["_error"]      # SAP2000 only
+        r = call("assign_frame_advanced", {"software": sw, "frame_names": [f2], "partial_fixity": {"j": {"R3": 7.0}}})
+        assert not r.get("_error") and r["read_back"][f2]["release_springs"]["j"] == {"R3": 7.0}, r
+        a2 = s2.AreaObj.names[0]
+        r = call("assign_added_mass", {"software": sw, "frame_names": [f2], "mass_per_length": 0.5})
+        assert not r.get("_error") and r["read_back"]["frames"][f2] == 0.5, r
+        r = call("assign_added_mass", {"software": sw, "area_names": [a2], "mass_per_area": 0.2})
+        assert not r.get("_error") and r["read_back"]["areas"][a2] == 0.2, r
+    assert call("assign_added_mass", {"software": "SAP2000", "frame_names": [fr]})["_error"]
+
+
+def test_029_orthotropic_plane_solid_loads(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSI_MCP_OUTPUT", str(tmp_path))
+    for sw in ("SAP2000", "ETABS", "SAFE"):
+        fresh(sw)
+        r = call("set_material_orthotropic", {"software": sw, "material": "C30", "E": [3e7, 1e7, 1e7],
+                                              "poisson": [0.2, 0.2, 0.2], "G": [1e7, 1e7, 4e6]})
+        assert not r.get("_error") and r["not_kept_as_given"] == [] and r["read_back"]["E"] == [3e7, 1e7, 1e7], r
+        assert call("set_material_orthotropic", {"software": sw, "material": "nope", "E": [1, 1, 1],
+                                                 "poisson": [0, 0, 0], "G": [1, 1, 1]})["_error"]
+    assert call("define_plane_section", {"software": "ETABS", "name": "P", "kind": "plane_stress",
+                                         "material": "C30", "thickness": 0.2})["_error"]       # SAP2000 only
+    sap = fresh("SAP2000")
+    r = call("define_plane_section", {"software": "SAP2000", "name": "PL", "kind": "plane_strain", "material": "C30",
+                                      "thickness": 0.25})
+    assert not r.get("_error") and r["read_back"]["kind"] == "plane_strain" and r["not_kept_as_given"] == [], r
+    r = call("define_plane_section", {"software": "SAP2000", "name": "AS", "kind": "asolid", "material": "C30",
+                                      "arc": 30.0})
+    assert not r.get("_error") and r["read_back"]["arc"] == 30.0, r
+    assert call("define_plane_section", {"software": "SAP2000", "name": "P2", "kind": "plane_stress",
+                                         "material": "C30"})["_error"]                           # no thickness
+    r = call("assign_solid_properties", {"software": "SAP2000", "solid_names": ["SO1"], "local_axes": [10, 0, 0],
+                                         "auto_mesh": {"divisions": [3, 2, 1]},
+                                         "surface_spring": {"face": 5, "stiffness": 9.0}})
+    assert not r.get("_error") and r["not_kept_as_given"] == [], r
+    b = r["read_back"]["SO1"]
+    assert b["local_axes"] == [10.0, 0.0, 0.0] and b["auto_mesh"]["divisions"] == [3, 2, 1]
+    assert b["surface_springs"][0]["face"] == 5
+    a1 = sap.AreaObj.names[0]
+    pat = sap.LoadPatterns.names[0]
+    for lt, ot, nm, extra in (("pore_pressure", "area", a1, {}), ("rotate", "area", a1, {}),
+                              ("solid_surface_pressure", "solid", "SO1", {"face": 2}),
+                              ("solid_temperature", "solid", "SO2", {}), ("pore_pressure", "solid", "SO2", {})):
+        r = call("assign_special_load", {"software": "SAP2000", "load_type": lt, "object_type": ot, "names": [nm],
+                                         "load_pattern": pat, "value": 12.5, **extra})
+        assert not r.get("_error") and r["not_kept_as_given"] == [], (lt, r)
+        assert r["read_back"][nm][0]["value"] == 12.5
+    r = call("assign_special_load", {"software": "SAP2000", "load_type": "gravity", "object_type": "solid",
+                                     "names": ["SO1"], "load_pattern": pat, "multipliers": [0, 0, -1]})
+    assert not r.get("_error"), r
+    assert call("assign_special_load", {"software": "SAP2000", "load_type": "rotate", "object_type": "solid",
+                                        "names": ["SO1"], "load_pattern": pat, "value": 1.0})["_error"]
+    assert call("assign_special_load", {"software": "SAP2000", "load_type": "pore_pressure", "object_type": "area",
+                                        "names": [a1], "load_pattern": pat, "value": 1.0,
+                                        "joint_pattern": "nope"})["_error"]
+    r = call("assign_special_load", {"software": "SAP2000", "load_type": "pore_pressure", "object_type": "area",
+                                     "names": [a1], "load_pattern": pat, "value": 2.0, "joint_pattern": "Default"})
+    assert not r.get("_error") and r["read_back"][a1][0]["joint_pattern"] == "Default", r
+
+
+def test_029_link_axes_and_plane_results(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSI_MCP_OUTPUT", str(tmp_path))
+    for sw in ("SAP2000", "ETABS"):
+        sap = fresh(sw)
+        ln = sap.LinkObj.AddByPoint(sap.PointObj.names[0], sap.PointObj.names[1], "", False, "L1")[0]
+        r = call("assign_link_local_axes", {"software": sw, "link_names": [ln], "angle": 30.0})
+        assert not r.get("_error") and r["read_back"][ln] == 30.0 and r["not_kept_as_given"] == [], r
+    sap = fresh("SAP2000")
+    sap.locked = sap.analysed = True
+    r = call("get_results", {"software": "SAP2000", "result_type": "area_stresses_plane", "names": ["A1"],
+                             "load_cases_or_combos": ["Dead"]})
+    assert not r.get("_error") and r["governing"]["S11"]["max"] == 50.0, r
+    assert call("get_results", {"software": "ETABS", "result_type": "area_stresses_plane"})["_error"]

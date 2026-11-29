@@ -2503,3 +2503,239 @@ def _fake_init_028(self):
 
 
 FakeSapModel.__init__ = _fake_init_028
+
+
+# --------------------------------------------------------------------------- 0.29.0 (roadmap 8.18)
+
+_frames_set_releases_028 = _Frames.SetReleases
+
+
+def _set_releases_029(self, name, ii, jj, v1, v2, *a):
+    r = _frames_set_releases_028(self, name, ii, jj, v1, v2, *a)
+    if r[-1] == 0:
+        self.rel_values = getattr(self, "rel_values", {})
+        self.rel_values[name] = (tuple(v1), tuple(v2))
+    return r
+
+
+_frames_get_releases_028 = _Frames.GetReleases
+
+
+def _get_releases_029(self, name, *a):
+    o = list(_frames_get_releases_028(self, name, *a))
+    if name in getattr(self, "rel_values", {}):
+        o[2], o[3] = self.rel_values[name]
+    return o
+
+
+_Frames.SetReleases = _set_releases_029
+_Frames.GetReleases = _get_releases_029
+
+
+def _store(attr):
+    def setter(self, name, *vals):
+        getattr(self, attr, None) is None and setattr(self, attr, {})
+        getattr(self, attr)[name] = vals
+        return 0
+    return setter
+
+
+def _frame_set_mass(self, name, m, replace=False, *a):
+    self.mass = getattr(self, "mass", {})
+    self.mass[name] = m if replace else self.mass.get(name, 0.0) + m
+    return 0
+
+
+def _frame_get_mass(self, name, *a):
+    return [getattr(self, "mass", {}).get(name, 0.0), 0]
+
+
+_Frames.SetMass = _Areas.SetMass = _frame_set_mass
+_Frames.GetMass = _Areas.GetMass = _frame_get_mass
+
+
+def _f_set_spring(self, name, my_type, s, simple, link, one, d, ang, vec, ang2, replace, csys="Local", *a):
+    self.springs = getattr(self, "springs", {})
+    cur = [] if replace else self.springs.get(name, [])
+    self.springs[name] = cur + [(my_type, s, simple, link, one, d)]
+    return [list(vec), 0]
+
+
+def _f_get_spring(self, name, *a):
+    sp = getattr(self, "springs", {}).get(name, [])
+    if not sp:
+        return [0] + [()] * 14 + [0]
+    cols = list(zip(*[(t, s, si, lk, one, d, 0.0, 0.0, 0.0, 0.0, 0.0, "Local") for t, s, si, lk, one, d in sp]))
+    return [len(sp), *cols[:5], cols[5], *cols[6:], (0.0,) * len(sp), 0]
+
+
+def _f_set_pdelta(self, name, force, d, replace, csys="Global", *a):
+    self.pdelta = getattr(self, "pdelta", {})
+    self.pdelta[name] = ([] if replace else self.pdelta.get(name, [])) + [(force, d, csys)]
+    return 0
+
+
+def _f_get_pdelta(self, name, *a):
+    # as SAP2000 27.1 answers (live 29 Nov): forces, empty dirs, None csys and return code 1
+    v = getattr(self, "pdelta", {}).get(name, [])
+    return [len(v), tuple(x[0] for x in v), (), tuple(None for _ in v), 1]
+
+
+def _f_set_automesh(self, name, on, at_pts, at_lines, nseg, maxl, *a):
+    self.automesh = getattr(self, "automesh", {})
+    self.automesh[name] = (on, at_pts, at_lines, nseg, maxl)
+    return 0
+
+
+def _f_get_automesh(self, name, *a):
+    return [*getattr(self, "automesh", {}).get(name, (False, False, False, 0, 0.0)), 0]
+
+
+_Frames.SetSpring, _Frames.GetSpring = _f_set_spring, _f_get_spring
+_Frames.SetPDeltaForce, _Frames.GetPDeltaForce = _f_set_pdelta, _f_get_pdelta
+_Frames.SetAutoMesh, _Frames.GetAutoMesh = _f_set_automesh, _f_get_automesh
+
+
+def _mat_set_ortho(self, name, e, u, a, g, temp=0.0):
+    self.ortho = getattr(self, "ortho", {})
+    self.ortho[name] = (tuple(e), tuple(u), tuple(a), tuple(g))
+    return [list(e), list(u), list(a), list(g), 0]
+
+
+def _mat_get_ortho(self, name, *a):
+    if name not in getattr(self, "ortho", {}):
+        return [(), (), (), (), 1]
+    return [*self.ortho[name], 0]
+
+
+_Materials.SetMPOrthotropic, _Materials.GetMPOrthotropic = _mat_set_ortho, _mat_get_ortho
+
+
+def _pa_set_plane(self, name, kind, mat, ang, t, incomp, *a):
+    self.planes = getattr(self, "planes", {})
+    self.planes[name] = (kind, mat, ang, t, incomp)
+    name in self.names or self.names.append(name)
+    return 0
+
+
+def _pa_get_plane(self, name, *a):
+    if name not in getattr(self, "planes", {}):
+        return [0, "", 0.0, 0.0, False, 0, "", "", 1]
+    return [*self.planes[name], -1, "", "", 0]
+
+
+def _pa_set_asolid(self, name, mat, ang, arc, incomp, csys="Global", *a):
+    self.asolids = getattr(self, "asolids", {})
+    self.asolids[name] = (mat, ang, arc, incomp, csys)
+    name in self.names or self.names.append(name)
+    return 0
+
+
+def _pa_get_asolid(self, name, *a):
+    if name not in getattr(self, "asolids", {}):
+        return ["", 0.0, 0.0, False, "", 0, "", "", 1]
+    return [*self.asolids[name], -1, "", "", 0]
+
+
+_PropAreas.SetPlane, _PropAreas.GetPlane = _pa_set_plane, _pa_get_plane
+_PropAreas.SetAsolid, _PropAreas.GetAsolid = _pa_set_asolid, _pa_get_asolid
+
+
+def _load_set(attr, with_face=False):
+    def f(self, name, pat, *rest):
+        self.special = getattr(self, "special", {})
+        if with_face:
+            face, value, jp = rest[0], rest[1], (rest[2] if len(rest) > 2 else "")
+        else:
+            face, value = None, rest[0]
+            jp = rest[1] if len(rest) > 1 and isinstance(rest[1], str) else ""
+        self.special[(attr, name, pat)] = (face, value, jp)
+        return 0
+    return f
+
+
+def _load_get(attr, with_face=False, with_jp=True):
+    def f(self, name, *a):
+        rows = [(n, pat, *v) for (k, n, pat), v in getattr(self, "special", {}).items() if k == attr and n == name]
+        if not rows:
+            return [0, (), (), ()] + ([(), ()] if with_face else [()] if with_jp else []) + [0]
+        out = [len(rows), tuple(r[0] for r in rows), tuple(r[1] for r in rows)]
+        if with_face:
+            out.append(tuple(r[2] for r in rows))
+        out.append(tuple(r[3] for r in rows))
+        if with_jp:
+            out.append(tuple(r[4] for r in rows))
+        return out + [0]
+    return f
+
+
+_Areas.SetLoadPorePressure, _Areas.GetLoadPorePressure = _load_set("pore"), _load_get("pore")
+_Areas.SetLoadRotate, _Areas.GetLoadRotate = _load_set("rot"), _load_get("rot", with_jp=False)
+
+
+class _Solids(_Names):
+    def __init__(self, names):
+        super().__init__(names)
+
+    SetLoadPorePressure, GetLoadPorePressure = _load_set("pore"), _load_get("pore")
+    SetLoadSurfacePressure = _load_set("surf", with_face=True)
+    GetLoadSurfacePressure = _load_get("surf", with_face=True)
+    SetLoadTemperature, GetLoadTemperature = _load_set("temp"), _load_get("temp")
+
+    def SetLoadGravity(self, name, pat, x, y, z, *a):
+        return 0
+
+    def SetLocalAxes(self, name, a, b, c, *x):
+        self.axes = getattr(self, "axes", {})
+        self.axes[name] = (a, b, c)
+        return 0
+
+    def GetLocalAxes(self, name, *a):
+        return [*getattr(self, "axes", {}).get(name, (0.0, 0.0, 0.0)), False, 0]
+
+    def SetAutoMesh(self, name, t, n1=2, n2=2, n3=2, m1=0.0, m2=0.0, m3=0.0, re=False, rf=False, *a):
+        self.mesh = getattr(self, "mesh", {})
+        self.mesh[name] = (t, n1, n2, n3, m1, m2, m3, re, rf)
+        return 0
+
+    def GetAutoMesh(self, name, *a):
+        return [*getattr(self, "mesh", {}).get(name, (0, 2, 2, 2, 0.0, 0.0, 0.0, False, False)), 0]
+
+    def SetSpring(self, name, t, s, simple, link, face, one, d, outward, vec, ang, replace, csys="Local", *a):
+        self.springs = getattr(self, "springs", {})
+        self.springs[name] = ([] if replace else self.springs.get(name, [])) + [(t, s, simple, link, face, one, d,
+                                                                                   outward)]
+        return [list(vec), 0]
+
+    def GetSpring(self, name, *a):
+        sp = getattr(self, "springs", {}).get(name, [])
+        if not sp:
+            return [0] + [()] * 14 + [0]
+        n = len(sp)
+        c = list(zip(*sp))
+        return [n, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], (0.0,) * n, (0.0,) * n, (0.0,) * n,
+                (0.0,) * n, ("Local",) * n, (0.0,) * n, 0]
+
+
+def _link_set_axes(self, name, ang, *a):
+    self.axes = getattr(self, "axes", {})
+    self.axes[name] = ang
+    return 0
+
+
+def _link_get_axes(self, name, *a):
+    return [getattr(self, "axes", {}).get(name, 0.0), False, 0]
+
+
+_LinkObj.SetLocalAxes, _LinkObj.GetLocalAxes = _link_set_axes, _link_get_axes
+_Results.AreaStressPlane = _rows_for(3, 8, 50.0)
+
+_fake_init_028_orig = FakeSapModel.__init__
+
+
+def _fake_init_029(self):
+    _fake_init_028_orig(self)
+    self.SolidObj = _Solids(["SO1", "SO2"])
+
+
+FakeSapModel.__init__ = _fake_init_029

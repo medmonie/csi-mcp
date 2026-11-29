@@ -121,6 +121,9 @@ RESULTS: dict[str, tuple[str, bool | str, list[str], str, str]] = {
                                 ["U1", "U2", "U3", "R1", "R2", "R3"], "ESF", "panel zone deformations"),
     "section_cuts_design": ("SectionCutDesign", False, ["SectionCut"] + OBJ_HEAD + ["P", "V2", "V3", "T", "M2", "M3"],
                             "ESF", "section cut forces (design sign convention: P, V2, V3, T, M2, M3)"),
+    "area_stresses_plane": ("AreaStressPlane", True, ["Area", "Element", "PointElm"] + OBJ_HEAD +
+                            ["S11", "S22", "S33", "S12", "SMax", "SMin", "SAngle", "SVM"], "S",
+                            "plane / asolid element stresses at their joints (SAP2000)"),
     "modal_load_participation": ("ModalLoadParticipationRatios", False, ["LoadCase", "ItemType", "Item", "Static",
                                                                          "Dynamic"], "ESF",
                                  "modal load participation ratios (static and dynamic, percent) per modal case"),
@@ -149,7 +152,7 @@ class ResultsP(Params):
         "area_joint_forces", "area_joint_forces_plane", "assembled_joint_mass", "generalized_displacements",
         "solid_stresses", "solid_strains", "solid_joint_forces", "joint_displacements_absolute",
         "area_stresses_layered", "panel_zone_forces", "panel_zone_deformations",
-        "section_cuts_design", "modal_load_participation"] = Field(description=(
+        "section_cuts_design", "modal_load_participation", "area_stresses_plane"] = Field(description=(
             "joint_displacements | joint_reactions | frame_forces | frame_joint_forces | area_forces | "
             "area_stresses | mode_shapes | base_reactions | modal_periods | modal_mass_ratios | "
             "modal_participation_factors | buckling_factors | [[EF: story_drifts | joint_drifts | ]][[E: pier_forces | "

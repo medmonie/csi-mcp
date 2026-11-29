@@ -931,3 +931,4 @@ import raw_api  # noqa: E402,F401 - registers call_api_read (read-only raw API, 
 import results88  # noqa: E402,F401 - define_generalized_displacement (roadmap 8.8)
 import analysis813  # noqa: E402,F401 - solver options, delete results, analysis elements (roadmap 8.13)
 import design_forces  # noqa: E402,F401 - get_design_forces (roadmap 8.19)
+import sap818  # noqa: E402,F401 - roadmap 8.18 assignments and loads

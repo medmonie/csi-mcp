@@ -16,7 +16,7 @@ program**, each with one tool named after it: **`etabs(action, params)`, `sap200
 | ETABS | 23.2.0 | OK | OK |
 | SAFE | 23.3.2 | OK | OK |
 
-Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.28.0
+Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.29.0
 (roadmap Phases 0-2 with V1 verification: 238 / 238 values match CSI's published results: foundation, full model read, results depth; report stages R1-R3; Phase 3 first batch:
 area mesh, joint patterns, area loads; 0.7.0: one server per program; 0.8.0: definitions - materials, sections,
 springs, patterns, cases, combinations, mass source; 0.9.0: objects - points, frames, areas, their assignments,
@@ -42,7 +42,7 @@ file list, Windows stdout handle; 0.26.0 roadmap 8.14 / 8.15: API coverage per a
 read-only raw API action call_api_read, JSON-RPC batches accepted; 0.27.0 roadmap 8.8 / 8.12 / 8.13 / 8.16, tested live: 8.8 typed
 results (links, velocities / accelerations, shell joint forces, assembled mass, generalized displacements, SAP2000 solids),
 8.12 SAP2000 aluminum / cold-formed design, 8.13 solver options / delete results / analysis elements, 8.16 V3 first
-batch and the V5 regression runner, follow-ups (ETABS grounded links refused with a reason, edge constraint copied by area divide / merge, cold-formed C section); 0.28.0 roadmap 8.19: absolute displacements, layered shell stresses, panel zone forces / deformations, section cuts in design convention, modal load participation, and get_design_forces (the forces each design check uses); V3 batch 2 (176 checks on 60 CSI example models).
+batch and the V5 regression runner, follow-ups (ETABS grounded links refused with a reason, edge constraint copied by area divide / merge, cold-formed C section); 0.28.0 roadmap 8.19: absolute displacements, layered shell stresses, panel zone forces / deformations, section cuts in design convention, modal load participation, and get_design_forces (the forces each design check uses); V3 batch 2 (176 checks on 60 CSI example models). 0.29.0 roadmap 8.18: partial fixity (release springs), added mass, orthotropic materials, link local axes (all where the program has them); SAP2000 line springs, P-delta force, frame auto mesh, plane stress / strain and asolid sections, solid local axes / mesh / surface springs, pore pressure, rotate, solid surface pressure and temperature loads, plane / asolid stresses.
 
 ## Install
 
@@ -243,6 +243,7 @@ program is waiting to be closed.
 | `tests\run_live_88.bat [SAP2000] [ETABS] [SAFE]` | 0.27.0: link force = kL u and deformation u, generalized displacement u, assembled tip mass 100 t, step-load v_max = (F/k) w and a_max = F/m (relative = absolute), shell joint forces add up to qA, SAP2000 solid S33 = -P/A | `tests\results\live_88.txt` |
 | `tests\run_live_812.bat` | 0.27.0: SAP2000 aluminum (AA 2020) and cold-formed (AISI-16, C section) tension member D/C against the code's yielding / rupture formulas | `tests\results\live_812.txt` |
 | `tests\run_live_813.bat [SAP2000] [ETABS] [SAFE]` | 0.27.0: solver options read back and put back, analysis-model elements of a meshed plate, delete one case's / all results | `tests\results\live_813.txt` |
+| `tests\run_live_818.bat [SAP2000] [ETABS] [SAFE]` | 0.29.0: partial fixity tip U3 = PL^3/3EI + PL^2/k (S, E); added mass (S 8 t, F 2 t vertical); line spring settlement P/(kL); P-delta string sag PL/(4T); orthotropic plane stress S11 = P/(Ht), U1 with E1, lateral U3 = -u12 S11 H / E2; asolid U3 = -ph/E, U1 = nu p a / E; solid on surface springs p/k + ph/E; read-backs (link axes, special loads, orthotropic E / F) | `tests\results\live_818.txt` |
 | `tests\run_live_819.bat [SAP2000] [ETABS] [SAFE]` | 0.28.0: layered strip under a pure moment - layer S11 = M z / I at the outer integration point (all three); modal load participation 100 % (S, E); beam design forces M3 = w L^2 / 8, V2 = w L / 2 (S, E); panel zone results read | `tests\results\live_819.txt` |
 | `tests\run_live_followups.bat [SAP2000] [ETABS] [SAFE]` | 0.27.0: ETABS grounded link refused, edge constraint kept by divide_areas, steel D/C lower with a mid-span lateral brace, uniform-to-frame table probe | `tests\results\live_followups.txt` |
 | `tests\run_verify_v3.bat [--hidden] [--only ...]` | V3 (8.16): Phase 5 features on copies of CSI examples - first batch cables 7-002 / 7-003, multi-linear link 6-002 | `tests\results\verify_v3.txt`, `tests\results\verify\v3_results.csv` |
@@ -282,6 +283,12 @@ program is waiting to be closed.
   `disconnect` treats that as closed when the program no longer responds.
 - A concrete wall added through the API to ETABS' NewSteelDeck template made it unstable (hundreds of metres at the
   wall mesh nodes and deck-overhang corners, on an edge or interior grid line); walls are a Phase 3 item.
+- 0.29.0: SAP2000 orthotropic Poisson convention is eps22 = -u12 s11 / E2 (the lateral strain uses E2). SAP2000 27.1
+  `FrameObj.GetPDeltaForce` returns the forces with an empty direction array, None as csys and return code 1; `PropArea.GetAsolid`
+  answers arc 0.25 whatever was set (0 and 30 tried), so the arc cannot be confirmed through the API.
+  `SolidObj.SetSpring` SpringLocalOneType 1 is parallel to a local axis; 2 is normal to the face. ETABS 23.2 reads a
+  frame's added mass back but leaves it out of the assembled joint masses (area added mass is included). SAFE
+  assembles vertical mass only.
 - A model that is not stable (e.g. an unsupported beam) can leave result tables unreadable after the first read in
   SAFE: check the analysis log before trusting results.
 
