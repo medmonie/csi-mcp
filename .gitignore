@@ -31,6 +31,7 @@ tests/reference_models/
 # verification tests only - never packaged or published
 CSI Solved Examples/
 tests/verify/expected_v1.py
+tests/verify/expected_v3.py
 Claude outputs/
 
 # Cleanup holding folder (cleanup.bat): check it, then delete it

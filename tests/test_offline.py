@@ -1589,7 +1589,9 @@ def test_phase5_auto_seismic_and_links():
     assert "_error" not in r and r["read_back"]["stiffness"] == {"U1": 1000.0} and r["read_back"]["fixed"] == ["U2"]
     r = call("create_links", {"software": "ETABS", "property": "K1", "links": [{"point1": "1", "point2": "2"},
                                                                               {"point1": "1"}]})
-    assert "_error" not in r and r["created"][1]["one_joint"] and r["created"][0]["point2"] == "2", r
+    assert r["_error"] and "grounded" in r["message"], r          # ETABS 23.2 refuses one-joint links (0.27.0)
+    r = call("create_links", {"software": "ETABS", "property": "K1", "links": [{"point1": "1", "point2": "2"}]})
+    assert "_error" not in r and r["created"][0]["point2"] == "2", r
     assert call("create_links", {"software": "ETABS", "property": "K1", "links": [{"point1": "zz"}]})["_error"]
 
 
@@ -2508,3 +2510,95 @@ def test_026_call_api_read():
     root = call("call_api_read", {"software": "SAP2000"})
     assert "FrameObj" in root["sub_interfaces"], root
     assert ACTIONS["call_api_read"].kind == "read"
+
+
+def test_027_typed_results_88(tmp_path, monkeypatch):
+    monkeypatch.setenv("CSI_MCP_OUTPUT", str(tmp_path))
+    for sw in ("SAP2000", "ETABS"):
+        sap = fresh(sw)
+        sap.locked = sap.analysed = True
+        r = call("get_results", {"software": sw, "result_type": "link_forces", "names": ["L1"],
+                                 "load_cases_or_combos": ["Dead", "Live"]})
+        assert not r.get("_error"), r
+        assert r["source"] == "Results.LinkForce" and r["governing"]["P"]["max"] == 10.0
+        assert r["governing"]["M3"]["max_at"]["Link"] == "L1" and r["total_rows"] == 2
+        for rt, method in (("link_deformations", "LinkDeformation"), ("joint_velocities", "JointVel"),
+                           ("joint_accelerations_absolute", "JointAccAbs"), ("area_joint_forces", "AreaJointForceShell"),
+                           ("link_joint_forces", "LinkJointForce")):
+            r = call("get_results", {"software": sw, "result_type": rt, "names": ["X"],
+                                     "load_cases_or_combos": ["Dead"]})
+            assert not r.get("_error") and r["source"] == f"Results.{method}" and r["total_rows"] == 1, (rt, r)
+        r = call("get_results", {"software": sw, "result_type": "assembled_joint_mass", "load_cases_or_combos": ["Dead"]})
+        assert not r.get("_error") and r["total_rows"] == 2 and r["governing"]["U1"]["max"] == 2.5, r
+    r = call("get_results", {"software": "ETABS", "result_type": "solid_stresses", "names": ["S1"],
+                             "load_cases_or_combos": ["Dead"]})
+    assert r["_error"], r                                    # SAP2000 only
+    sap = fresh("SAP2000")
+    sap.locked = sap.analysed = True
+    r = call("get_results", {"software": "SAP2000", "result_type": "solid_stresses", "names": ["S1"],
+                             "load_cases_or_combos": ["Dead"]})
+    assert not r.get("_error") and r["governing"]["SVM"]["max"] == 1000.0, r
+
+
+def test_027_generalized_displacement():
+    sap = fresh("SAP2000")
+    pts = sap.PointObj.names[:2]
+    gd = {"software": "SAP2000", "name": "DRIFT", "points": [{"point": pts[0], "factors": [1, 0, 0, 0, 0, 0]},
+                                                             {"point": pts[1], "factors": [-1, 0, 0, 0, 0, 0]}]}
+    assert call("define_generalized_displacement", {**gd, "dry_run": True})["dry_run"]
+    r = call("define_generalized_displacement", gd)
+    assert not r.get("_error") and "not_kept_as_given" not in r, r
+    assert r["read_back"]["points"][1]["factors"][0] == -1.0 and r["read_back"]["type"] == "translational"
+    bad = call("define_generalized_displacement", {**gd, "name": "X", "points": [{"point": "nope",
+                                                                                   "factors": [1, 0, 0, 0, 0, 0]}]})
+    assert bad["_error"]
+    sap.locked = sap.analysed = True
+    r = call("get_results", {"software": "SAP2000", "result_type": "generalized_displacements",
+                             "load_cases_or_combos": ["Dead", "Live"]})
+    assert not r.get("_error") and r["total_rows"] == 2 and r["governing"]["Value"]["max"] == 0.004, r
+    sap.locked = False
+    r = call("define_generalized_displacement", {"software": "SAP2000", "name": "DRIFT", "operation": "delete"})
+    assert r["deleted"] and "DRIFT" not in sap.GDispl.names
+
+
+def test_027_aluminum_cold_formed_design():
+    sap = fresh("SAP2000")
+    r = call("run_design", {"software": "SAP2000", "kind": "aluminum_frame"})
+    assert r["_error"] and "code" in r["message"]                 # no code chosen for the designer (D1)
+    r = call("set_design_settings", {"software": "SAP2000", "kind": "aluminum_frame", "code": "AA 2020",
+                                     "strength_combinations": {sap.RespCombo.names[0]: True}})
+    assert not r.get("_error"), r
+    assert call("get_design_settings", {"software": "SAP2000", "kind": "aluminum_frame"})["code"] == "AA 2020"
+    sap.locked = True
+    r = call("run_design", {"software": "SAP2000", "kind": "aluminum_frame"})
+    assert not r.get("_error") and r["code"] == "AA 2020" and r["failing_members"] == ["C1"], r
+    res = call("get_design_results", {"software": "SAP2000", "kind": "aluminum_frame"})
+    assert res["governing"][0] == {"frame": "C1", "ratio": 1.12} and res["code"] == "AA 2020", res
+    sap.DesignColdFormed.code = "AISI 16"
+    sap.DesignColdFormed.strength.append(sap.RespCombo.names[0])
+    r = call("run_design", {"software": "SAP2000", "kind": "cold_formed_frame"})
+    assert not r.get("_error") and r["code"] == "AISI 16", r
+    bad = call("get_design_settings", {"software": "ETABS", "kind": "cold_formed_frame"})
+    assert bad["_error"]                                           # SAP2000 only
+
+
+def test_027_analysis_control_813():
+    sap = fresh("ETABS")
+    r = call("set_solver_options", {"software": "ETABS", "solver": "multithreaded", "analysis_threads": 4})
+    assert not r.get("_error") and r["read_back"]["solver"] == "multithreaded" and r["read_back"]["analysis_threads"] == 4
+    assert r["read_back"]["parallel_runs"] == 1 and "not_kept_as_given" not in r, r      # unchanged option kept
+    assert call("set_solver_options", {"software": "ETABS"})["_error"]
+    assert call("set_solver_options", {"software": "ETABS", "stiffness_case": "NOPE"})["_error"]
+    sap.locked = sap.analysed = True
+    r = call("delete_results", {"software": "ETABS", "cases": ["Live"]})
+    assert r["_error"] and "allow_unlock" in r["hint"]
+    r = call("delete_results", {"software": "ETABS", "cases": ["Live"], "allow_unlock": True})
+    assert not r.get("_error") and r["status_after"] == {"Live": "NotRun"} and r["model_locked_after"], r
+    r = call("delete_results", {"software": "ETABS", "allow_unlock": True})
+    assert not r.get("_error") and r["model_locked_after"] is False, r
+    r = call("get_analysis_elements", {"software": "ETABS", "kind": "points"})
+    assert r["elements"] == 3 and r["rows"][2] == {"element": "~3", "object": "A1", "object_type": "area"}, r
+    r = call("get_analysis_elements", {"software": "ETABS", "kind": "areas", "object_names": ["A1", "A9"]})
+    assert r["elements"] == 2 and r["rows"][0]["points"] == ["~1", "~2", "~3", "~4"], r
+    assert r["objects_without_elements"] == ["A9"]
+    assert call("get_analysis_elements", {"software": "ETABS", "kind": "solids"})["_error"]   # SAP2000 only

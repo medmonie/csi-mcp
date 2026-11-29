@@ -29,7 +29,7 @@ OBJ_HEAD = ["LoadCase", "StepType", "StepNum"]
 
 # result_type -> (Results method, per-object (takes Name, ItemTypeElm), column names of the out arrays after the
 # count, programs that have it, short description)
-RESULTS: dict[str, tuple[str, bool, list[str], str, str]] = {
+RESULTS: dict[str, tuple[str, bool | str, list[str], str, str]] = {
     "joint_displacements": ("JointDispl", True, ["Joint", "Element"] + OBJ_HEAD + ["U1", "U2", "U3", "R1", "R2", "R3"],
                             "ESF", "joint displacements and rotations (global)"),
     "joint_reactions": ("JointReact", True, ["Joint", "Element"] + OBJ_HEAD + ["F1", "F2", "F3", "M1", "M2", "M3"],
@@ -69,7 +69,48 @@ RESULTS: dict[str, tuple[str, bool, list[str], str, str]] = {
                                                  "M2", "M3"], "E", "spandrel forces (ETABS)"),
     "section_cuts": ("SectionCutAnalysis", False, ["SectionCut"] + OBJ_HEAD + ["F1", "F2", "F3", "M1", "M2", "M3"],
                      "ESF", "section cut forces (analysis sign convention)"),
+    # 0.27.0, roadmap 8.8 (layouts from the type libraries, docs/api/*.json)
+    "link_forces": ("LinkForce", True, ["Link", "Element", "PointElm"] + OBJ_HEAD + ["P", "V2", "V3", "T", "M2", "M3"],
+                    "ESF", "link internal forces at each end (link local axes)"),
+    "link_deformations": ("LinkDeformation", True, ["Link", "Element"] + OBJ_HEAD +
+                          ["U1", "U2", "U3", "R1", "R2", "R3"], "ESF", "link internal deformations (link local axes)"),
+    "link_joint_forces": ("LinkJointForce", True, ["Link", "Element", "PointElm"] + OBJ_HEAD +
+                          ["F1", "F2", "F3", "M1", "M2", "M3"], "ESF", "link forces on its joints (global)"),
+    "joint_velocities": ("JointVel", True, ["Joint", "Element"] + OBJ_HEAD + ["U1", "U2", "U3", "R1", "R2", "R3"],
+                         "ESF", "joint velocities relative to the ground (time history / steady state)"),
+    "joint_accelerations": ("JointAcc", True, ["Joint", "Element"] + OBJ_HEAD + ["U1", "U2", "U3", "R1", "R2", "R3"],
+                            "ESF", "joint accelerations relative to the ground (time history / steady state)"),
+    "joint_velocities_absolute": ("JointVelAbs", True, ["Joint", "Element"] + OBJ_HEAD +
+                                  ["U1", "U2", "U3", "R1", "R2", "R3"], "ESF",
+                                  "absolute joint velocities (ground motion included)"),
+    "joint_accelerations_absolute": ("JointAccAbs", True, ["Joint", "Element"] + OBJ_HEAD +
+                                     ["U1", "U2", "U3", "R1", "R2", "R3"], "ESF",
+                                     "absolute joint accelerations (ground motion included)"),
+    "area_joint_forces": ("AreaJointForceShell", True, ["Area", "Element", "PointElm"] + OBJ_HEAD +
+                          ["F1", "F2", "F3", "M1", "M2", "M3"], "ESF", "shell forces on its joints (global)"),
+    "area_joint_forces_plane": ("AreaJointForcePlane", True, ["Area", "Element", "PointElm"] + OBJ_HEAD +
+                                ["F1", "F2", "F3", "M1", "M2", "M3"], "S",
+                                "plane / asolid element forces on their joints (SAP2000)"),
+    "assembled_joint_mass": ("AssembledJointMass", True, ["PointElm", "U1", "U2", "U3", "R1", "R2", "R3"], "ESF",
+                             "assembled mass per joint of the analysis model (default mass source)"),
+    "generalized_displacements": ("GeneralizedDispl", "name", ["GD"] + OBJ_HEAD + ["DType", "Value"], "ESF",
+                                  "generalized displacements (define them with define_generalized_displacement)"),
+    "solid_stresses": ("SolidStress", True, ["Solid", "Element", "PointElm"] + OBJ_HEAD +
+                       ["S11", "S22", "S33", "S12", "S13", "S23", "SMax", "SMid", "SMin", "SVM",
+                        "DirCosMax1", "DirCosMax2", "DirCosMax3", "DirCosMid1", "DirCosMid2", "DirCosMid3",
+                        "DirCosMin1", "DirCosMin2", "DirCosMin3"], "S", "solid stresses at the element joints (SAP2000)"),
+    "solid_strains": ("SolidStrain", True, ["Solid", "Element", "PointElm"] + OBJ_HEAD +
+                      ["E11", "E22", "E33", "G12", "G13", "G23", "EMax", "EMid", "EMin", "EVM",
+                       "DirCosMax1", "DirCosMax2", "DirCosMax3", "DirCosMid1", "DirCosMid2", "DirCosMid3",
+                       "DirCosMin1", "DirCosMin2", "DirCosMin3"], "S", "solid strains at the element joints (SAP2000)"),
+    "solid_joint_forces": ("SolidJointForce", True, ["Solid", "Element", "PointElm"] + OBJ_HEAD +
+                           ["F1", "F2", "F3", "M1", "M2", "M3"], "S", "solid forces on their joints (SAP2000)"),
 }
+ID_COLUMNS = {"Joint", "Element", "Frame", "Area", "PointElm", "LoadCase", "StepType", "StepNum", "Station",
+              "ElementStation", "Story", "Label", "Pier", "Spandrel", "Location", "SectionCut", "Direction", "X", "Y",
+              "Z", "Link", "Solid", "GD", "DType"}
+TEXT_COLUMNS = {"Joint", "Element", "Frame", "Area", "PointElm", "LoadCase", "StepType", "Story", "Label", "Pier",
+                "Spandrel", "Location", "SectionCut", "Direction", "Link", "Solid", "GD", "DType"}
 NUMERIC_IDS = {"Station", "ElementStation", "StepNum", "X", "Y", "Z"}
 LETTER = {"ETABS": "E", "SAP2000": "S", "SAFE": "F"}
 STEP = {"envelope": 1, "step_by_step": 2, "last_step": 3}
@@ -83,15 +124,22 @@ class ResultsP(Params):
         "joint_displacements", "joint_reactions", "frame_forces", "frame_joint_forces", "area_forces",
         "area_stresses", "mode_shapes", "base_reactions", "modal_periods", "modal_mass_ratios",
         "modal_participation_factors", "buckling_factors", "story_drifts", "joint_drifts", "pier_forces",
-        "spandrel_forces", "section_cuts"] = Field(description=(
+        "spandrel_forces", "section_cuts", "link_forces", "link_deformations", "link_joint_forces",
+        "joint_velocities", "joint_accelerations", "joint_velocities_absolute", "joint_accelerations_absolute",
+        "area_joint_forces", "area_joint_forces_plane", "assembled_joint_mass", "generalized_displacements",
+        "solid_stresses", "solid_strains", "solid_joint_forces"] = Field(description=(
             "joint_displacements | joint_reactions | frame_forces | frame_joint_forces | area_forces | "
             "area_stresses | mode_shapes | base_reactions | modal_periods | modal_mass_ratios | "
             "modal_participation_factors | buckling_factors | [[EF: story_drifts | joint_drifts | ]][[E: pier_forces | "
-            "spandrel_forces | ]]section_cuts"))
+            "spandrel_forces | ]]section_cuts | link_forces | link_deformations | link_joint_forces | joint_velocities | "
+            "joint_accelerations | joint_velocities_absolute | joint_accelerations_absolute | area_joint_forces | "
+            "[[S: area_joint_forces_plane | ]]assembled_joint_mass | generalized_displacements[[S: | solid_stresses | "
+            "solid_strains | solid_joint_forces]]"))
     load_cases_or_combos: list[str] | None = Field(default=None, description=(
         "cases / combinations to output; default every case that ran and every combination"))
     names: list[str] | None = Field(default=None, max_length=2000, description=(
-        "object names (joints, frames or areas, by result type); default every object (group)"))
+        "object names (joints, frames, areas, links[[S:, solids]], by result type; generalized displacement names "
+        "for generalized_displacements); default every object (group) / every generalized displacement"))
     group: str | None = Field(default=None, description="a group instead of names; default the group of all objects")
     step_option: Literal["envelope", "step_by_step", "last_step"] = Field(default="envelope", description=(
         "nonlinear / history / multi-step cases and multi-valued combinations: envelope (default) | step_by_step | "
@@ -174,11 +222,11 @@ def _all_group(sap: Any) -> str:
     return next((g for g in groups if g.lower() == "all"), "ALL")
 
 
-def _call(sap: Any, method: str, per_object: bool, cols: list[str], name: str | None = None,
+def _call(sap: Any, method: str, per_object: bool | str, cols: list[str], name: str | None = None,
           item: int = ITEM_GROUP) -> list[list[Any]]:
     """One Results call -> rows. An empty result (no rows for this selection) is returned as []."""
     func = getattr(sap.Results, method)
-    args = (name, item) if per_object else ()
+    args = (name,) if per_object == "name" else (name, item) if per_object else ()
     ret, outs = split_result(api_value(f"Results.{method}", func, *args))
     n = outs[0] if outs else None
     if type(n) is not int or n < 0 or len(outs) < 1 + len(cols):
@@ -188,8 +236,16 @@ def _call(sap: Any, method: str, per_object: bool, cols: list[str], name: str | 
     if type(ret) is not int or (ret != 0 and not (ret == 1 and n == 0)):
         raise CSIApiError(f"Results.{method}", ret=ret)
     arrays = [as_list(outs[i]) for i in range(1, 1 + len(cols))]
+    lens = {len(a) for a in arrays}
+    if len(lens) == 1 and lens.pop() > n:
+        # SAP2000 27.1 AssembledJointMass (live_88, 29 Nov): n = 3 with arrays of 4 items. Keep the rows that name
+        # their object; accept only if that leaves exactly n rows.
+        keep = [i for i, v in enumerate(arrays[0]) if str(v or "").strip()]
+        if len(keep) == n:
+            arrays = [[a[i] for i in keep] for a in arrays]
     if any(len(a) != n for a in arrays):
-        raise CSIValidationError(f"Results.{method}: arrays do not have {n} items each.")
+        raise CSIValidationError(f"Results.{method}: arrays do not have {n} items each "
+                                 f"(lengths {[len(a) for a in arrays]}).")
     return [list(r) for r in zip(*arrays)]
 
 
@@ -202,7 +258,16 @@ def read_results(sap: Any, software: str, rt: str, cases: list[str], combos: lis
     with _OutputSetup(sap) as out:
         out.select(cases, combos, step)
         rows: list[list[Any]] = []
-        if per_object and names:
+        if per_object == "name":                  # generalized displacements: one call per definition, by name
+            for n in dict.fromkeys(names or bridge.name_list(sap, "GDispl")):
+                rows += _call(sap, method, "name", cols, n)
+        elif per_object and names and rt == "assembled_joint_mass":
+            # SAP2000 27.1 answered a per-joint AssembledJointMass with arrays of the wrong length (live_88,
+            # 29 Nov): read the whole model (group) and keep the named joints
+            want = set(names)
+            rows = [r for r in _call(sap, method, True, cols, group or _all_group(sap), ITEM_GROUP)
+                    if str(r[0]) in want]
+        elif per_object and names:
             for n in dict.fromkeys(names):
                 rows += _call(sap, method, True, cols, n, ITEM_OBJECT)
                 if len(rows) * len(cols) > MAX_TABLE_CELLS:
@@ -213,8 +278,7 @@ def read_results(sap: Any, software: str, rt: str, cases: list[str], combos: lis
             rows = _call(sap, method, False, cols)
     df = pd.DataFrame(rows, columns=cols)
     for c in df.columns:
-        if c in NUMERIC_IDS or c not in ("Joint", "Element", "Frame", "Area", "PointElm", "LoadCase", "StepType",
-                                         "Story", "Label", "Pier", "Spandrel", "Location", "SectionCut", "Direction"):
+        if c in NUMERIC_IDS or c not in TEXT_COLUMNS:
             df[c] = pd.to_numeric(df[c], errors="coerce")
         else:
             df[c] = df[c].astype(str)
@@ -237,7 +301,9 @@ def _governing(df, comps: list[str], where: list[str]) -> dict[str, Any]:
 @action("get_results", "Typed analysis results through the program's results API for chosen cases / combinations: "
         "joint displacements / reactions, frame forces at stations, frame joint forces, shell forces / stresses, "
         "mode shapes, base reactions, modal periods / mass ratios / participation factors, buckling factors[[EF:, "
-        "story and joint drifts]][[E:, pier / spandrel forces]], section cuts. All objects in one call (or named objects / "
+        "story and joint drifts]][[E:, pier / spandrel forces]], section cuts, link forces / deformations, joint velocities / "
+        "accelerations (relative or absolute), shell joint forces, assembled joint mass, generalized displacements[[S:, "
+        "solid stresses / strains / joint forces]]. All objects in one call (or named objects / "
         "a group); governing max / min with location, optional envelope per object; long results to CSV / XLSX. "
         "The user's output selection is put back.", "Results", "read", ResultsP, long_running=True,
         options={"result_type": {k: v[3] for k, v in RESULTS.items() if v[3] != "ESF"}})
@@ -266,8 +332,8 @@ def get_results(p: ResultsP) -> dict[str, Any]:
                                                "that these objects exist in the analysis).")
         return res
     res["governing"] = _governing(df, comps, ids)
-    obj_col = next((c for c in ("Frame", "Area", "Joint", "Pier", "Spandrel", "SectionCut", "Story") if c in df.columns),
-                   None)
+    obj_col = next((c for c in ("Frame", "Area", "Joint", "Link", "Solid", "GD", "Pier", "Spandrel", "SectionCut",
+                                "Story", "PointElm") if c in df.columns), None)
     if p.envelope_by_object and obj_col:
         g = df.groupby(obj_col)[comps]
         env = g.max().add_suffix("_max").join(g.min().add_suffix("_min")).reset_index()
@@ -290,9 +356,7 @@ def get_results(p: ResultsP) -> dict[str, Any]:
 
 
 def _is_value(col: str) -> bool:
-    return col not in {"Joint", "Element", "Frame", "Area", "PointElm", "LoadCase", "StepType", "StepNum", "Station",
-                       "ElementStation", "Story", "Label", "Pier", "Spandrel", "Location", "SectionCut", "Direction",
-                       "X", "Y", "Z"}
+    return col not in ID_COLUMNS
 
 
 # --------------------------------------------------------------------------- analysis log

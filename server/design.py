@@ -24,20 +24,33 @@ from csi_bridge import COMError, CSIApiError, CSIError, CSIValidationError, Soft
 from db_edit import read_table, write_table
 from model_read import _names, _try
 
-Kind = Literal["steel_frame", "concrete_frame", "concrete_slab", "shear_wall", "composite_beam"]
+Kind = Literal["steel_frame", "concrete_frame", "concrete_slab", "shear_wall", "composite_beam", "aluminum_frame",
+               "cold_formed_frame"]
 KIND_PROGRAMS = {"steel_frame": "ESF", "concrete_frame": "ESF", "concrete_slab": "EF", "shear_wall": "E",
-                 "composite_beam": "E"}
+                 "composite_beam": "E", "aluminum_frame": "S", "cold_formed_frame": "S"}
+# 0.27.0 (roadmap 8.12): SAP2000 DesignAluminum / DesignColdFormed have the same calls as DesignSteel (type library:
+# GetCode / SetCode, Get/SetComboStrength, Get/SetComboDeflection, Get/SetGroup, StartDesign, GetSummaryResults
+# (Name, n, FrameName, Ratio, RatioType, Location, ComboName, ErrorSummary, WarningSummary, ItemType), VerifyPassed,
+# VerifySections, GetDesignSection, DeleteResults); codes AA 2020 / 2015, AA ASD / LRFD 2000, Eurocode 9 2007 and
+# AISI 16, AISI ASD / LRFD 96, EuroCold06. SAP2000 27.1 code strings (live_812, 29 Nov): 'AA 2020' (default
+# 'AA 2015'), cold-formed default 'AISI-16'.
+STEEL_LIKE = ("steel_frame", "aluminum_frame", "cold_formed_frame")
 COLL = {"steel_frame": "DesignSteel", "concrete_frame": "DesignConcrete", "concrete_slab": "DesignConcreteSlab",
-        "shear_wall": "DesignShearWall", "composite_beam": "DesignCompositeBeam"}
+        "shear_wall": "DesignShearWall", "composite_beam": "DesignCompositeBeam", "aluminum_frame": "DesignAluminum",
+        "cold_formed_frame": "DesignColdFormed"}
 # ETABS / SAFE: 'Steel Frame Design Preferences - ...'; SAP2000: 'Preferences - Steel Design - ...'
 TABLE_WORDS = {"steel_frame": ("steel frame design", "steel design"),
                "concrete_frame": ("concrete frame design", "concrete design"),
                "concrete_slab": ("concrete slab design", "slab design"),
-               "shear_wall": ("shear wall design", "wall design"), "composite_beam": ("composite beam design",)}
+               "shear_wall": ("shear wall design", "wall design"), "composite_beam": ("composite beam design",),
+               "aluminum_frame": ("aluminum design", "aluminum frame design"),
+               "cold_formed_frame": ("cold formed design", "cold-formed design", "cold formed frame design")}
 STEEL_RATIO = {1: "PMM", 2: "major shear", 3: "minor shear", 4: "major beam-column capacity", 5: "minor beam-column "
                "capacity", 6: "other"}
 KIND_DOC = ("steel_frame | concrete_frame[[EF: | concrete_slab (strips) | composite_beam]][[E: | shear_wall "
-            "(piers / spandrels)]]")
+            "(piers / spandrels)]][[S: | aluminum_frame | cold_formed_frame]]")
+KIND_OPTIONS = {"concrete_slab": "EF", "composite_beam": "EF", "shear_wall": "E", "aluminum_frame": "S",
+                "cold_formed_frame": "S"}
 
 
 def _design(sap: Any, kind: str) -> Any:
@@ -173,7 +186,7 @@ class _KindP(Params):
         "model), design combinations, design groups, whether results exist, and the code's preferences (the "
         "program's own table and field names, e.g. phi factors, deflection limits, seismic design category). Read "
         "this before running design and state the code in answers.", "Design", "read", _KindP,
-        options={"kind": {"concrete_slab": "EF", "composite_beam": "EF", "shear_wall": "E"}})
+        options={"kind": KIND_OPTIONS})
 def get_design_settings(p: _KindP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     return read_settings(sap, p.software, p.kind, p.units)
@@ -194,10 +207,10 @@ class DesignSetP(_KindP):
     strength_combinations: dict[str, bool] | None = Field(default=None, description=(
         "select / deselect combinations for strength design: {combination: true | false}"))
     deflection_combinations: dict[str, bool] | None = Field(default=None, description=(
-        "steel: select / deselect combinations for deflection checks"))
+        "steel[[S: / aluminum / cold-formed]]: select / deselect combinations for deflection checks"))
     auto_generate_combinations: bool | None = Field(default=None, description=(
         "[[S:SAP2000: let the program generate its default design combinations (only when the designer asks)]]"))
-    design_groups: dict[str, bool] | None = Field(default=None, description="steel: groups selected for design")
+    design_groups: dict[str, bool] | None = Field(default=None, description="steel[[S: / aluminum / cold-formed]]: groups selected for design")
     overwrites: list[RowUpdateD] | None = Field(default=None, max_length=2000, description=(
         "member overwrites in the code's overwrites table: rows matched by fields (e.g. {'UniqueName': '12'}) get "
         "the values given (from the designer)"))
@@ -298,7 +311,7 @@ def _apply_design_settings(p: "DesignSetP", sap: Any, obj: Any, before: dict[str
         "preferences (program field names), strength / deflection combinations, design groups, member overwrites"
         "[[S:, or the program's default combinations when asked]]. Changes are checked by reading them back; "
         "design results are cleared by the program.", "Design", "edit", DesignSetP,
-        options={"kind": {"concrete_slab": "EF", "composite_beam": "EF", "shear_wall": "E"}},
+        options={"kind": KIND_OPTIONS},
         fields={"auto_generate_combinations": "S"})
 def set_design_settings(p: DesignSetP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
@@ -369,7 +382,7 @@ class RunDesignP(_KindP):
 @action("run_design", "Run the program's design for one kind (code and combinations as set in the model - stated "
         "in the answer). Needs analysis results (run_analysis_first: true runs it). Answers with members designed, "
         "failing members and sections that differ from the analysis sections.", "Design", "edit", RunDesignP,
-        long_running=True, options={"kind": {"concrete_slab": "EF", "composite_beam": "EF", "shear_wall": "E"}})
+        long_running=True, options={"kind": KIND_OPTIONS})
 def run_design(p: RunDesignP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     obj = _design(sap, p.kind)
@@ -377,7 +390,7 @@ def run_design(p: RunDesignP) -> dict[str, Any]:
     if not settings["code"] and p.kind != "concrete_slab":
         raise CSIValidationError("No design code is set in the model for this design kind.",
                                  hint="Ask the designer which code to use, then set_design_settings code.")
-    no_combos = p.kind in ("steel_frame", "concrete_frame") and not settings["combinations"].get("strength")
+    no_combos = p.kind in (*STEEL_LIKE, "concrete_frame") and not settings["combinations"].get("strength")
     if no_combos and not p.program_default_combinations:
         raise CSIValidationError("No strength design combinations are selected.",
                                  hint="Ask the designer which combinations to design for (set_design_settings "
@@ -436,10 +449,11 @@ def _targets_calls(names: list[str] | None, group: str | None) -> list[tuple[str
     return [(n, 0) for n in names]
 
 
-def steel_results(sap: Any, calls: list[tuple[str, int]]) -> list[dict[str, Any]]:
+def steel_results(sap: Any, calls: list[tuple[str, int]], coll: str = "DesignSteel") -> list[dict[str, Any]]:
+    """Steel-like summary (DesignSteel, and SAP2000 DesignAluminum / DesignColdFormed - same layout)."""
     rows = []
     for n, it in calls:
-        o = _try(sap, "DesignSteel.GetSummaryResults", n, 0, [], [], [], [], [], [], [], it)
+        o = _try(sap, f"{coll}.GetSummaryResults", n, 0, [], [], [], [], [], [], [], it)
         if not o or not o[0]:
             continue
         for i in range(int(o[0])):
@@ -448,7 +462,7 @@ def steel_results(sap: Any, calls: list[tuple[str, int]]) -> list[dict[str, Any]
                          "Location": float(_arr(o, 4)[i]), "Combo": str(_arr(o, 5)[i]),
                          "Error": str(_arr(o, 6)[i] or ""), "Warning": str(_arr(o, 7)[i] or "")})
     for r in rows:
-        ds = _try(sap, "DesignSteel.GetDesignSection", r["Frame"])
+        ds = _try(sap, f"{coll}.GetDesignSection", r["Frame"])
         if ds:
             r["DesignSection"] = str(ds[0])
     return rows
@@ -487,7 +501,7 @@ def concrete_results(sap: Any, calls: list[tuple[str, int]]) -> tuple[list[dict[
 def frame_ratios(kind: str, rows: dict[str, list[dict[str, Any]]]) -> dict[str, float]:
     """Governing D/C per frame (steel: max ratio; concrete columns: max PMM ratio in check mode)."""
     out: dict[str, float] = {}
-    if kind == "steel_frame":
+    if kind in STEEL_LIKE:
         for r in rows.get("steel", []):
             out[r["Frame"]] = max(out.get(r["Frame"], 0.0), r["Ratio"])
     else:
@@ -539,10 +553,10 @@ def gather_results(sap: Any, sw: str, kind: str, names: list[str] | None, group:
             raise CSIValidationError(f"Group '{group}' is not defined.", hint=f"Groups: {groups[:30]}")
     calls = _targets_calls(names or None, group)
     out: dict[str, Any] = {"kind": kind, "code": read_code(sap, kind), "units": describe_units(units),
-                           "combinations": _combos(sap, kind) if kind in ("steel_frame", "concrete_frame") else {}}
+                           "combinations": _combos(sap, kind) if kind in (*STEEL_LIKE, "concrete_frame") else {}}
     with bridge.units_scope(sap, units):
-        if kind == "steel_frame":
-            out["steel"] = steel_results(sap, calls)
+        if kind in STEEL_LIKE:
+            out["steel"] = steel_results(sap, calls, COLL[kind])
         elif kind == "concrete_frame":
             out["beams"], out["columns"] = concrete_results(sap, calls)
         elif kind == "concrete_slab":
@@ -564,7 +578,7 @@ def gather_results(sap: Any, sw: str, kind: str, names: list[str] | None, group:
         "rebar areas (top, bottom, shear, torsion) and column PMM area or D/C ratio and shear rebar[[EF:; slab "
         "strip flexure and shear, and punching shear]][[E:; shear wall piers]]. States the code, combinations and units; exports to "
         "CSV / XLSX.", "Design", "read", ResultsP,
-        options={"kind": {"concrete_slab": "EF", "composite_beam": "EF", "shear_wall": "E"}})
+        options={"kind": KIND_OPTIONS})
 def get_design_results(p: ResultsP) -> dict[str, Any]:
     import pandas as pd
     sap = bridge.sap_model(p.software)

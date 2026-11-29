@@ -496,6 +496,8 @@ def area_state(sap: Any, sw: str, a: str) -> dict[str, Any]:
         for what in ("Pier", "Spandrel"):
             v = _try(sap, f"AreaObj.Get{what}", a)
             s[what.lower()] = str(v[0]) if v and str(v[0]) not in ("", "None") else None
+    ec = _try(sap, "AreaObj.GetEdgeConstraint", a)      # 0.27.0: readable since 8.11 (all three)
+    s["edge_constraint"] = bool(ec[0]) if ec else None
     u = _load_arrays(sap.AreaObj, "GetLoadUniform", a, 5)
     s["uniform"] = [(str(x), str(c), int(d), float(v)) for x, c, d, v in
                     zip(as_list(u[2]), as_list(u[3]), as_list(u[4]), as_list(u[5]))] if u and u[0] else []
@@ -531,6 +533,8 @@ def _apply_area_state(sap: Any, sw: str, new: str, s: dict[str, Any]) -> None:
     for what in ("pier", "spandrel"):
         if s.get(what):
             api_call(f"AreaObj.Set{what.title()}", getattr(ao, f"Set{what.title()}"), new, s[what])
+    if s.get("edge_constraint") is not None:
+        api_call("AreaObj.SetEdgeConstraint", ao.SetEdgeConstraint, new, s["edge_constraint"])
     for pat, cs, d, v in s["uniform"]:
         api_call("AreaObj.SetLoadUniform", ao.SetLoadUniform, new, pat, v, d, False, cs)
     for pat, cs, d, v, t in s["to_frame"]:
@@ -555,7 +559,7 @@ def _add_area(sap: Any, xyz: list[tuple[float, float, float]], prop: str) -> str
     return name
 
 
-AREA_NOT_COPIED = ["auto edge constraints", "design overwrites", "point restraints on new edge joints"]
+AREA_NOT_COPIED = ["design overwrites", "point restraints on new edge joints"]   # edge constraint copied since 0.27.0
 
 
 # --------------------------------------------------------------------------- divide areas
@@ -585,7 +589,7 @@ class DivideAreasP(_AreaTopologyP):
 @action("divide_areas", "Divide areas into n1 x n2 smaller area objects (the pieces replace the area). "
         "[[S:SAP2000's own divide (restraints of an edge carried to its new joints).]][[EF:ETABS / SAFE have no divide "
         "tool: four-sided areas are split along their edges (bilinear) into new areas with the original's section, "
-        "local axis, modifiers, opening, material overwrite, groups, diaphragm, spring property]][[E:, pier / spandrel]]"
+        "local axis, modifiers, opening, material overwrite, groups, diaphragm, spring property, edge constraint]][[E:, pier / spandrel]]"
         "[[EF: and its uniform, uniform-to-frame, temperature and wind-pressure loads; the original is deleted.]] Answers with "
         "the new areas.", "Geometry", "edit", DivideAreasP, fields={"allow_unverified_uniform_to_frame": "EF"})
 def divide_areas(p: DivideAreasP) -> dict[str, Any]:

@@ -194,21 +194,24 @@ def _read_strength(sap: Any, name: str, kind: str) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- frame sections
 
-FRAME_SHAPES = ("rectangle", "circle", "i_section", "pipe", "tube", "angle", "channel", "tee", "general", "from_file")
+FRAME_SHAPES = ("rectangle", "circle", "i_section", "pipe", "tube", "angle", "channel", "tee", "general", "from_file",
+                "cold_c")
 SHAPE_NEEDS = {"rectangle": ("depth", "width"), "circle": ("depth",),
                "i_section": ("depth", "width", "flange_thickness", "web_thickness"),
                "pipe": ("depth", "web_thickness"), "tube": ("depth", "width", "flange_thickness", "web_thickness"),
                "angle": ("depth", "width", "flange_thickness", "web_thickness"),
                "channel": ("depth", "width", "flange_thickness", "web_thickness"),
                "tee": ("depth", "width", "flange_thickness", "web_thickness"),
-               "general": ("depth", "width"), "from_file": ("file_name", "section_in_file")}
+               "general": ("depth", "width"), "from_file": ("file_name", "section_in_file"),
+               "cold_c": ("depth", "width", "web_thickness", "lip_depth")}
 GENERAL_KEYS = ("area", "as2", "as3", "torsion", "i22", "i33", "s22", "s33", "z22", "z33", "r22", "r33")
 
 
 class FrameSectionP(_DefP):
     shape: Literal[FRAME_SHAPES] = Field(description=(  # type: ignore[valid-type]
         "rectangle | circle | i_section | pipe | tube | angle | channel | tee | general (section properties "
-        "given) | from_file (a section from a .pro / .xml property file)"))
+        "given) | from_file (a section from a .pro / .xml property file)[[ES: | cold_c (cold-formed lipped channel: "
+        "depth, width, web_thickness = wall thickness, lip_depth, corner_radius)]]"))
     material: str = Field(description="an existing material")
     depth: float | None = Field(default=None, gt=0, description="t3: overall depth (circle / pipe: outside diameter)")
     width: float | None = Field(default=None, gt=0, description="t2: width / flange width (top flange for I)")
@@ -223,6 +226,8 @@ class FrameSectionP(_DefP):
     section_in_file: str | None = Field(default=None, description="from_file: the section's name in that file")
     modifiers: list[float] | None = Field(default=None, min_length=8, max_length=8, description=(
         "optional property modifiers: area, as2, as3, torsion, i22, i33, mass, weight"))
+    lip_depth: float | None = Field(default=None, ge=0, description="[[ES:cold_c: lip depth]]")
+    corner_radius: float = Field(default=0.0, ge=0, description="[[ES:cold_c: inside corner radius (default 0)]]")
 
     @model_validator(mode="after")
     def _check(self) -> "FrameSectionP":
@@ -238,7 +243,7 @@ class FrameSectionP(_DefP):
 
 @action("define_frame_section", "Create or change a frame section: rectangle, circle, I, pipe, tube, angle, channel, "
         "tee with its dimensions, a general section from given properties, or a section from a property file; "
-        "optional property modifiers. Answers with the section read back.", "Definitions", "edit", FrameSectionP)
+        "optional property modifiers. Answers with the section read back.", "Definitions", "edit", FrameSectionP, options={"shape": {"cold_c": "ES"}})
 def define_frame_section(p: FrameSectionP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     with bridge.units_scope(sap, p.units):
@@ -263,6 +268,9 @@ def define_frame_section(p: FrameSectionP) -> dict[str, Any]:
         elif p.shape in ("tube", "angle", "channel", "tee"):
             meth = {"tube": "SetTube", "angle": "SetAngle", "channel": "SetChannel", "tee": "SetTee"}[p.shape]
             api_call(f"PropFrame.{meth}", getattr(pf, meth), n, m, t3, t2, tf, tw)
+        elif p.shape == "cold_c":
+            # 0.27.0: cold-formed design (8.12) designs cold-formed shapes only - a tube got no result (live_812)
+            api_call("PropFrame.SetColdC", pf.SetColdC, n, m, t3, t2, tw, p.corner_radius, p.lip_depth)
         elif p.shape == "general":
             g = p.general_properties or {}
             api_call("PropFrame.SetGeneral", pf.SetGeneral, n, m, t3, t2, *(g[k] for k in GENERAL_KEYS))

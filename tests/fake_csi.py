@@ -2270,3 +2270,163 @@ _Select.CoordinateRange = _sel_range
 _Select.PlaneXY = _sel_plane(2)
 _Select.PlaneXZ = _sel_plane(1)
 _Select.PlaneYZ = _sel_plane(0)
+
+
+# --------------------------------------------------------------------------- 0.27.0 (roadmap 8.8, 8.12, 8.13)
+
+def _rows_for(n_ids, n_vals, base):
+    """A generic per-object result: one row per selected case for object `name` with values base * factor."""
+    def f(self, name, item=0, *a):
+        rows = []
+        for c in self._sel():
+            k = {"Live": 0.5}.get(c, 1.0)
+            ids = [name, f"{name}-e", "J1"][:n_ids]
+            rows.append((*ids, c, "", 0.0, *[base * k * (i + 1) for i in range(n_vals)]))
+        if not rows:
+            return [0] + [()] * (n_ids + 3 + n_vals) + [1]
+        return [len(rows), *list(zip(*rows)), 0]
+    return f
+
+
+_Results.LinkForce = _rows_for(3, 6, 10.0)
+_Results.LinkDeformation = _rows_for(2, 6, 0.001)
+_Results.LinkJointForce = _rows_for(3, 6, 10.0)
+_Results.JointVel = _rows_for(2, 6, 0.1)
+_Results.JointAcc = _rows_for(2, 6, 1.0)
+_Results.JointVelAbs = _rows_for(2, 6, 0.2)
+_Results.JointAccAbs = _rows_for(2, 6, 2.0)
+_Results.AreaJointForceShell = _rows_for(3, 6, 5.0)
+_Results.AreaJointForcePlane = _rows_for(3, 6, 5.0)
+_Results.SolidStress = _rows_for(3, 19, 100.0)
+_Results.SolidStrain = _rows_for(3, 19, 1e-4)
+_Results.SolidJointForce = _rows_for(3, 6, 7.0)
+
+
+def _assembled_mass(self, name, item=0, *a):
+    pts = ["1", "2"] if item == 2 else [name]
+    return [len(pts), tuple(pts), *[tuple(2.5 if i < 3 else 0.0 for _ in pts) for i in range(6)], 0]
+
+
+def _gd_result(self, name, *a):
+    gd = self.model.GDispl.data.get(name)
+    if gd is None:
+        return [0, (), (), (), (), (), (), 1]
+    rows = [(name, c, "", 0.0, "Translation" if gd["type"] == 1 else "Rotation", 0.004 * {"Live": 0.5}.get(c, 1.0))
+            for c in self._sel()]
+    return [len(rows), *list(zip(*rows)), 0] if rows else [0, (), (), (), (), (), (), 0]
+
+
+_Results.AssembledJointMass = _assembled_mass
+_Results.GeneralizedDispl = _gd_result
+
+
+class _GDispl(_Names):
+    def __init__(self):
+        super().__init__([])
+        self.data = {}
+
+    def Add(self, name, typ):
+        if name in self.names or typ not in (1, 2):
+            return 1
+        self.names.append(name)
+        self.data[name] = {"type": typ, "points": {}}
+        return 0
+
+    def SetPoint(self, name, point, sf):
+        if name not in self.data or len(list(sf)) != 6:
+            return [list(sf), 1]
+        self.data[name]["points"][point] = [float(x) for x in sf]
+        return [list(sf), 0]
+
+    def GetPoint(self, name):
+        pts = self.data[name]["points"]
+        return [len(pts), tuple(pts), *[tuple(v[i] for v in pts.values()) for i in range(6)], 0]
+
+    def GetTypeOAPI(self, name):
+        return [self.data[name]["type"], 0] if name in self.data else [0, 1]
+
+    def Delete(self, name):
+        if name not in self.data:
+            return 1
+        self.names.remove(name)
+        del self.data[name]
+        return 0
+
+
+_fake_init = FakeSapModel.__init__
+
+
+class _DesignAluminum(_DesignSteel):
+    CODES = ("AA 2020", "AA 2015")
+
+
+class _DesignColdFormed(_DesignSteel):
+    CODES = ("AISI 16",)
+
+
+def _solver_get(self, *a):
+    o = getattr(self, "solver", [0, 0, 1, 0, 0, ""])
+    return [*o, 0]
+
+
+def _solver_set(self, st, pt, runs, size, threads, stiff):
+    if st not in (0, 1, 2) or pt not in (0, 1, 2):
+        return 1
+    self.solver = [st, pt, runs, size, threads, stiff]
+    return 0
+
+
+def _delete_results(self, name, all_=False):
+    if all_:
+        self.model.analysed = self.model.locked = False
+    else:
+        self.__dict__.setdefault("deleted", set()).add(name)
+    return 0
+
+
+_orig_status = _Analyze.GetCaseStatus
+
+
+def _status_027(self):
+    n, names, st, ret = _orig_status(self)
+    gone = self.__dict__.get("deleted", set())
+    return [n, names, tuple(1 if nm in gone else s for nm, s in zip(names, st)), ret]
+
+
+_Analyze.GetSolverOption_3 = _solver_get
+_Analyze.SetSolverOption_3 = _solver_set
+_Analyze.DeleteResults = _delete_results
+_Analyze.GetCaseStatus = _status_027
+
+
+class _PointElm(_Names):
+    OWN = {"~1": ("1", 1), "~2": ("2", 1), "~3": ("A1", 3)}
+
+    def __init__(self):
+        super().__init__(list(self.OWN))
+
+    def GetObj(self, name):
+        return [*self.OWN[name], 0] if name in self.OWN else ["", 0, 1]
+
+
+class _AreaElm(_Names):
+    def __init__(self):
+        super().__init__(["A1-1", "A1-2"])
+
+    def GetObj(self, name):
+        return ["A1", 0]
+
+    def GetPoints(self, name):
+        return [4, ("~1", "~2", "~3", "~4"), 0]
+
+
+def _fake_init_027(self, *a, **k):
+    _fake_init(self, *a, **k)
+    self.PointElm = _PointElm()
+    self.AreaElm = _AreaElm()
+    self.GDispl = _GDispl()
+    self.DesignAluminum = _DesignAluminum(self, "")
+    self.DesignColdFormed = _DesignColdFormed(self, "")
+
+
+FakeSapModel.__init__ = _fake_init_027

@@ -1,14 +1,14 @@
 # CSI API capability matrix
 
-Updated 2026-11-29 06:18. Interfaces and methods: tools/gen_api_matrix.py, from the type libraries installed on the PC with the CSI programs (ETABS 23.2, SAP2000 27.1, SAFE 23.3 when dumped on 26 Nov 2026). Full member list with signatures: [api/methods.csv](api/methods.csv); per library: api/<lib>.json; run-time probe: api/runtime_probe.json.
+Updated 2026-11-29 14:20. Interfaces and methods: tools/gen_api_matrix.py, from the type libraries installed on the PC with the CSI programs (ETABS 23.2, SAP2000 27.1, SAFE 23.3 when dumped on 26 Nov 2026). Full member list with signatures: [api/methods.csv](api/methods.csv); per library: api/<lib>.json; run-time probe: api/runtime_probe.json.
 
 Methods per interface in each program's library, and whether the SapModel property that returns it answered at run time (blank model, hidden instance). A method present in SAFE's library is not proof SAFE implements it: check the run-time column and test before relying on it. Column 'used by MCP' = methods of the interface that the MCP actions offered in that program call (tools/gen_coverage.py; per action: [API_COVERAGE.md](API_COVERAGE.md), per method: [api/coverage.csv](api/coverage.csv)).
 
 | interface | SapModel property | ETABS | SAP2000 | SAFE | runtime E / S / F | used by MCP E / S / F |
 |---|---|---|---|---|---|---|
-| cAnalysisResults | Results | 37 | 40 | 37 | ok / ok / ok | 17 / 13 / 17 |
+| cAnalysisResults | Results | 37 | 40 | 37 | ok / ok / ok | 27 / 27 / 27 |
 | cAnalysisResultsSetup |  | 21 | 28 | 21 |  | 3 / 3 / 3 |
-| cAnalyze | Analyze | 21 | 21 | 21 | ok / ok / ok | 6 / 6 / 6 |
+| cAnalyze | Analyze | 21 | 21 | 21 | ok / ok / ok | 9 / 9 / 9 |
 | cAreaElm | AreaElm | 13 | 18 | 13 | ok / ok / ok |  |
 | cAreaObj | AreaObj | 64 | 77 | 64 | ok / ok / ok | 34 / 35 / 34 |
 | cAutoSeastate |  |  | 3 |  |  |  |
@@ -130,7 +130,7 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cDesignForces |  | 5 | 3 | 5 |  |  |
 | cDesignResults | DesignResults |  |  |  | ok / ok / ok |  |
 | cDesignShearWall | DesignShearWall | 6 |  | 6 | ok /  / ok | 1 /  / 1 |
-| cDesignSteel | DesignSteel | 24 | 26 | 24 | ok / ok / ok | 2 / 2 / 2 |
+| cDesignSteel | DesignSteel | 24 | 26 | 24 | ok / ok / ok | 1 / 1 / 1 |
 | cDesignStrip |  | 7 |  | 7 |  |  |
 | cDetailing | Detailing | 49 |  | 49 | ok /  / ok |  |
 | cDiaphragm | Diaphragm | 5 |  | 5 | ok /  / ok | 3 /  / 3 |
@@ -147,7 +147,7 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cFunctionRS |  | 4 | 74 | 4 |  | 0 / 1 / 0 |
 | cFunctionSS |  |  | 4 |  |  |  / 1 /  |
 | cFunctionTH |  |  | 18 |  |  |  / 1 /  |
-| cGenDispl | GDispl | 13 | 12 | 13 | ok / ok / ok |  |
+| cGenDispl | GDispl | 13 | 12 | 13 | ok / ok / ok | 6 / 6 / 6 |
 | cGenRefLine | GenRefLine |  | 10 |  |  / ok /  |  |
 | cGridSys | GridSys | 12 |  | 12 | ok /  / ok | 3 /  / 3 |
 | cGroup | GroupDef | 8 | 8 | 8 | ok / ok / ok | 4 / 4 / 4 |
@@ -176,7 +176,7 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cPropArea | PropArea | 35 | 25 | 35 | ok / ok / ok | 9 / 6 / 9 |
 | cPropAreaSpring | PropAreaSpring | 5 |  | 5 | ok /  / ok | 3 /  / 3 |
 | cPropCable | PropCable |  | 8 |  |  / ok /  |  / 2 /  |
-| cPropFrame | PropFrame | 105 | 103 | 105 | ok / ok / ok | 23 / 22 / 22 |
+| cPropFrame | PropFrame | 105 | 103 | 105 | ok / ok / ok | 24 / 23 / 23 |
 | cPropFrameSDShape |  | 13 | 45 | 13 |  | 2 / 14 / 2 |
 | cPropLineSpring | PropLineSpring | 5 |  | 5 | ok /  / ok | 3 /  / 3 |
 | cPropLink | PropLink | 39 | 41 | 39 | ok / ok / ok | 8 / 8 / 1 |
@@ -200,8 +200,8 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cTower | Tower | 8 |  | 8 | ok /  / ok | 8 /  / 0 |
 | cView | View | 2 | 2 | 2 | ok / ok / ok | 1 / 1 / 1 |
 
-- ETABS: 129 interfaces, 1338 methods, 334 used by MCP actions
+- ETABS: 129 interfaces, 1338 methods, 353 used by MCP actions
 
-- SAP2000: 171 interfaces, 2135 methods, 382 used by MCP actions
+- SAP2000: 171 interfaces, 2135 methods, 405 used by MCP actions
 
-- SAFE: 130 interfaces, 1343 methods, 299 used by MCP actions
+- SAFE: 130 interfaces, 1343 methods, 318 used by MCP actions

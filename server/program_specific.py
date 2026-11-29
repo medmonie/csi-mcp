@@ -918,6 +918,12 @@ def create_links(p: LinksP) -> dict[str, Any]:
     missing = sorted({q for lk in p.links for q in (lk.point1, lk.point2) if q} - pts)
     if missing:
         raise CSIValidationError(f"Points not in the model: {missing[:20]}.")
+    if p.software == "ETABS" and any(lk.point2 is None for lk in p.links):
+        # measured (0.25.0, 0.27.0 live_followups): ETABS 23.2 refuses a one-joint link through LinkObj.AddByPoint
+        # and LinkObj.AddByCoord (return code 1)
+        raise CSIValidationError("ETABS 23.2 refuses one-joint (grounded) links through its API.",
+                                 hint="Use a two-joint link to a fully restrained point at the same place (the "
+                                      "same behaviour), or draw the grounded link in ETABS.")
     plan = {"property": p.property, "links": len(p.links)}
     if p.dry_run:
         return _dry(plan, model_locked=bridge.is_locked(sap))
@@ -932,6 +938,8 @@ def create_links(p: LinksP) -> dict[str, Any]:
         pr = api_call("LinkObj.GetProperty", sap.LinkObj.GetProperty, name)
         made.append({"name": name, "point1": str(g[0]), "point2": str(g[1]), "property": str(pr[0]),
                      "one_joint": single})
+        if single and str(g[0]) != lk.point1:
+            raise CSIValidationError(f"Link {name} was placed at point {g[0]}, not {lk.point1}.")
         if str(pr[0]) != p.property:
             raise CSIValidationError(f"Link {name} reads back with property {pr[0]}.")
     _refresh_view(sap)

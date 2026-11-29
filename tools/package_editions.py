@@ -32,7 +32,7 @@ def source_archive(dist: Path) -> None:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as archive:
             for pattern in patterns:
                 for path in sorted(ROOT.glob(pattern)):
-                    if path.is_file() and not path.is_symlink() and path.name != "expected_v1.py":
+                    if path.is_file() and not path.is_symlink() and path.name not in ("expected_v1.py", "expected_v3.py"):
                         archive.write(path, "csi-mcp/" + path.relative_to(ROOT).as_posix())
 
 

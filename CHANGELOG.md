@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.27.0 - 2026-11-29
+
+Roadmap 8.8, 8.12, 8.13, 8.16 (first part) and follow-ups. Written from the type libraries (docs/api/*.json), then
+tested live 29 Nov on ETABS 23.2, SAP2000 27.1, SAFE 23.3: live_88, live_812, live_813, live_followups RESULT=OK;
+verify_v3 16/16 MATCH; offline 140 + 1 skipped.
+- Measured (live_88): link P = kL u and U1 = u, generalized displacement = u, step-load v_max 0.07349 and
+  a_max 0.99986 (absolute = relative), assembled tip mass 100, shell joint forces add up to qA = 40 in all three,
+  SAP2000 solid S33 -100 / SVM 100 and top-joint forces 100.
+- Measured (live_812): AA 2020 tension D/C 0.13392 = max(P / (0.9 Fty Ag), P / (0.75 Ftu Ag)) with 6061-T6 Fty
+  241316.5, Ftu 262000.8; AISI-16 D/C 0.21578 = P / (0.9 Fy Ag), Fy 344737.9, Ag 0.000747. The program adds its
+  default combinations (DALM1 / DCLD1) when it designs. Code strings as SAP2000 names them: 'AA 2020', 'AISI-16'.
+- Measured (live_followups): a mid-span lateral brace takes the steel D/C 1.4204 -> 0.4930 (SAP2000), 1.4083 -> 0.4921
+  (ETABS).
+- Fixes found live: get_results trims padded result arrays (SAP2000 AssembledJointMass returned 4 entries for 3
+  rows) and reads assembled mass for named joints through group "All"; the result-call error shows array lengths;
+  new frame shape cold_c (PropFrame.SetColdC; SAP2000 / ETABS, with lip_depth and corner_radius) because cold-formed
+  design does not design tubes; set_solver_options accepts the negative codes new models hold (response file size
+  -102399, threads -20); get_analysis_elements object types measured (1 point, 3 area); delete_results does not
+  change the model lock (description fixed); ETABS refuses one-joint (grounded) links through the API - AddByPoint
+  and AddByCoord both return 1 - so create_links now refuses them before editing, with a hint (two-joint link to a
+  fully restrained point). Uniform-to-frame: ETABS / SAFE have only "Uniform Load Sets" tables - closed as not
+  applicable. V3: 7-002 publishes combination COMB1; 7-003 publishes case POINT (measured).
+- The original plan for each item follows.
+- 8.8 get_results new result types: link_forces, link_deformations, link_joint_forces, joint_velocities,
+  joint_accelerations, joint_velocities_absolute, joint_accelerations_absolute, area_joint_forces,
+  assembled_joint_mass, generalized_displacements (E S F); area_joint_forces_plane, solid_stresses, solid_strains,
+  solid_joint_forces (S). Layouts from the type libraries. New action define_generalized_displacement (E S F;
+  GDispl.Add / SetPoint / GetPoint / GetTypeOAPI / Delete; module results88.py). Story forces stay a table
+  (query_database_table): no typed call.
+- 8.12 design kinds aluminum_frame and cold_formed_frame (SAP2000): DesignAluminum / DesignColdFormed have the
+  DesignSteel calls, so get_design_settings / set_design_settings / run_design / get_design_results take them
+  (code, combinations, groups, D/C per member). D1 unchanged: the code and combinations come from the designer.
+- 8.13 (module analysis813.py): set_solver_options (E S F; Analyze.SetSolverOption_3 - solver, process, parallel
+  runs, response file size, threads, stiffness case; only the options given change, all read back),
+  delete_results (E S F; one case's or all results; allow_unlock when the model has results; case status before /
+  after), get_analysis_elements (read; point / area elements in all three, link / solid elements in SAP2000 -> their
+  objects and element points; no FrameElm interface exists in the type libraries).
+- 8.16: tests/verify/verify_v3.py + expected_v3.py (local, git-ignored, not in the source zip like expected_v1.py):
+  first V3 batch - SAP2000 cable examples 7-002 / 7-003 and multi-linear link 6-002 (published values from the
+  example PDFs). tests/verify/run_v5.py (run_verify_v5.bat): every live test and verification in turn, one summary
+  tests/results/v5_summary.txt. Still to add to V3: moving loads, staged construction, hinges / pushover, strips / PT.
+- Follow-ups: ETABS one-joint links refused (see above); ETABS / SAFE divide_areas / merge_areas copy the area
+  edge constraint (readable since 8.11; removed from not_copied); uniform-to-frame closed (see above).
+- Tests: offline 140 + 1 skipped locally (test_027_*); fake model adds the new results, GDispl, DesignAluminum /
+  DesignColdFormed, solver options, DeleteResults, PointElm / AreaElm.
+
 ## 0.26.0 - 2026-11-29
 
 Roadmap 8.14 and 8.15, and JSON-RPC batches. Tested 29 Nov 07:35-07:42: offline 136 + 1 skipped (also in the
