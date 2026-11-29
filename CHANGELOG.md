@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.31.0 - 2026-11-29
+
+Cracked slab analysis (ETABS / SAFE), roadmap 8.16 batch 3 (SAP2000 analysis examples) and SAP2000 frame design
+examples. Tested live 29 Nov: live_crack, run_verify_v3b (batch 3) and run_verify_v4_sap.
+- set_cracking_analysis_options and define_cracked_load_case (module cracked.py, ETABS and SAFE). The API has no
+  setters for either, so both go through the program's own tables (diag_crack):
+  - 'Analysis Options - Cracking Analysis Options': reinforcement source Quick (bars and spacings) or User and
+    Designed, and the minimum tension / compression ratios;
+  - 'Area / Frame Assignments - Floor Cracking': which floors and beams crack;
+  - 'Load Case Definitions - Nonlinear Static': CrackedOpt Short Term / Long Term, with the designer's creep
+    coefficient and shrinkage strain (User Specified).
+  Every value comes from the designer; dry_run, snapshot and read-back as usual.
+- Measured (diag_crack2):
+  - ETABS 23.2 considers no floor for cracking until it is set considered: a cracked case then equals the linear one.
+  - SAFE 23.3 considers every floor. It accepts an imported "No" but keeps nothing, so not_considered is refused there
+    with that reason.
+  - Results: get_results joint_displacements for the case; cracked stiffness factors in 'Shell Element Cracked
+    Section Modifiers'.
+- live_crack (SAFE, on a copy of CSI's Example 16, S16.FDB: b 0.3 m, h 0.65 m, span 8 m, w 17.1 kN/m):
+  - The example's own cases give 13.30 / 24.08 mm in SAFE 23.3. CSI's PDF gives 13.55 / 24.51 mm and the independent
+    values are 14.4 / 23.9 mm. This -1.8 % is KNOWN: it comes from the program version.
+  - The cases made by the MCP give 13.44 / 24.34 mm. They keep the program's default iteration controls
+    (tolerance 1E-4), where the example's cases use 1E-5.
+  - The cracked stiffness factors go down to 0.31.
+- live_crack (ETABS, the same slab as a floor with the example's bars): 12.89 mm short term (hand 14.4 mm) and
+  21.98 mm long term. The linear value is 4.25 mm (gross section, hand 4.43 mm).
+- V3 batch 3 (8.16, roadmap gap list): 403 published values from SAP2000_Verification.xls, on copies of 112 SAP2000
+  models. Result: 401 MATCH, 2 CLOSE and 0 DIFF. The 2 CLOSE values are solid tip axial displacements published
+  as 2.96e-05 / 2.92e-05, where the program gives 2.965e-05 / 2.915e-05.
+  - Coverage: mesh convergence (1-014, 1-016, 1-029b), shells 2-001 to 2-019 (patch tests, MacNeal-Harder beams,
+    plates, Scordelis-Lo roof thick, hemisphere, plate modes, pressurised cylinder, cooling tower, thermal stress,
+    orthotropic plates, large displacement), planes 3-001 to 3-003, solids 5-001 to 5-011, and damper link time
+    histories 6-005.
+  - Fixed on the way:
+    - The harness used no tolerance for values printed with an exponent, such as 1.7e-06; it now takes the printed
+      decimals.
+    - SAP2000 joint results are given in the joint's local axes: hemisphere joint 9 is turned 90 degrees, so its
+      local U1 is global Y.
+    - The plate centre is read at the centre joint: the largest deflection is not always there.
+  - New harness selections: averages over joints, and element stress rows at a joint.
+- V4 (SAP2000): run_verify_v4_sap.bat runs CSI's SAP2000 frame design examples through the design actions, with
+  values from SAP2000_Verification_CFD / SFD.xls:
+  - concrete beams: As and Av/s, for ACI 318-08 / 11 / 14, AS 3600, BS 8110, CSA A23.3-04 / 14, EN 2, IS 456,
+    NTC 2008, KBC 2009, RCDF 2004, NZS 3101, SS CP 65 and TS 500;
+  - concrete columns: D/C;
+  - steel: D/C for AISC LRFD-93 Ex002 and NTC 2008 / 2018 Ex001.
+  KNOWN: for EN 2-2004 Ex002, SAP2000 27.1 reports a column D/C of 0.652 against CSI's 1.006, using the example's own
+  combination.
+- V5: run_v5.py now also runs live_817, live_818, live_819, live_820, live_crack and verify_v4_sap.
+- Fix found by the V5 run: set_area_mesh in ETABS failed with "'MeshP' object has no attribute 'load_type'" - the 0.25.1 audit merge had put the uniform-to-frame read check of assign_area_load into the ETABS mesh function; moved back (offline test added).
+- Measured in the V5 run: SAP2000 27.1 refuses concrete shell design (StartDesign returns 1) when it runs with its window hidden; the same model designs with the window shown. run_design now says so; V5 runs live_820 visible.
+- V5 full regression (29 Nov, 29 suites, 57 min): all live tests OK after the two fixes above; V1 238 / 238, V2, V4 (ETABS, SAFE), V4 SAP2000 50 MATCH + 1 KNOWN, V3 575 checks: 571 MATCH, 3 CLOSE, 1 KNOWN.
+- Help index kept under its 40,000-character limit: the ETABS note in define_advanced_load_case was shortened.
+
 ## 0.30.0 - 2026-11-29
 
 Roadmap 8.17 (links), 8.20 (design) and follow-ups. Tested live 29 Nov: live_817 (links, against hand values) and

@@ -1,5 +1,5 @@
 r"""V5 (roadmap 8.16): the full regression run for a release - every live test and every verification on CSI's
-examples, one after another, with one summary. Not run yet when written (0.27.0).
+examples, one after another, with one summary (0.27.0; 0.31.0 adds live_817 - live_crack and verify_v4_sap).
 
     tests\run_verify_v5.bat [--quick]       (about 1.5-2 hours; --quick: the live tests only, no V1 / V2 / V3 / V4)
     Output: tests\results\v5_summary.txt (ends RESULT=OK), each suite's own log as usual
@@ -16,8 +16,9 @@ TESTS = Path(__file__).resolve().parents[1]
 RESULTS = TESTS / "results"
 LIVE = ["live_edit", "live_word", "live_rebar", "live_sections", "live_sap5", "live_sap5c", "live_slabs",
         "live_autoload", "live_wind", "live_diagrams", "live_props85", "live_86", "live_811", "live_815", "live_88",
-        "live_812", "live_813", "live_followups"]
-VERIFY = ["verify_v1", "verify_v2", "verify_v4", "verify_v4_safe", "verify_v3"]
+        "live_812", "live_813", "live_followups", "live_819", "live_818", "live_817", "live_820", "live_crack"]
+VISIBLE = {"live_820"}
+VERIFY = ["verify_v1", "verify_v2", "verify_v4", "verify_v4_safe", "verify_v4_sap", "verify_v3"]
 
 
 def last_result(log: Path) -> str:
@@ -40,7 +41,9 @@ def main() -> int:
         t0 = time.perf_counter()
         print(f"running {name} ...", flush=True)
         try:
-            subprocess.run(["cmd", "/c", str(bat), "--hidden"], cwd=TESTS, timeout=3 * 3600, check=False)
+            # live_820: SAP2000 27.1 runs concrete shell design only with its window shown (measured 29 Nov)
+            extra = [] if name in VISIBLE else ["--hidden"]
+            subprocess.run(["cmd", "/c", str(bat), *extra], cwd=TESTS, timeout=3 * 3600, check=False)
         except subprocess.TimeoutExpired:
             rows.append(f"{name:18} TIMEOUT after 3 h")
             bad.append(name)

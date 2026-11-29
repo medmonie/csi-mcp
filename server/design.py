@@ -499,6 +499,13 @@ def run_design(p: RunDesignP) -> dict[str, Any]:
                 "ETABS 23.2 refuses concrete shell design through its API (StartDesign returns an error, also on "
                 "CSI's own verification model).", hint="Run Design > Concrete Shell Design in ETABS; "
                 "get_design_results kind concrete_shell then reads its result tables.") from exc
+        if p.kind == "concrete_shell" and p.software == "SAP2000":
+            # measured (V5 run, 29 Nov): SAP2000 27.1 StartDesign returns 1 for concrete shell design when the
+            # program runs with its window hidden; the same model designs with the window shown (live_820)
+            raise CSIValidationError(
+                "SAP2000 refused to start the concrete shell design (StartDesign returned an error). SAP2000 27.1 "
+                "does this when it runs with its window hidden.", hint="Show the SAP2000 window (connect with "
+                "visible true, or start SAP2000 yourself), then run the design again.") from exc
         raise
     out: dict[str, Any] = {**plan, "runtime_seconds": round(time.perf_counter() - t0, 2)}
     with contextlib.suppress(Exception):

@@ -963,3 +963,4 @@ import analysis813  # noqa: E402,F401 - solver options, delete results, analysis
 import design_forces  # noqa: E402,F401 - get_design_forces (roadmap 8.19)
 import sap818  # noqa: E402,F401 - roadmap 8.18 assignments and loads
 import links817  # noqa: E402,F401 - roadmap 8.17 link types, options and loads
+import cracked  # noqa: E402,F401 - cracked slab analysis (ETABS / SAFE)

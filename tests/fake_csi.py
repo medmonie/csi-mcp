@@ -2925,3 +2925,57 @@ def _fake_init_030(self):
 
 
 FakeSapModel.__init__ = _fake_init_030
+
+
+# ---------------------------------------------------------------- 0.31.0: cracked slab analysis tables (ETABS / SAFE)
+_CRACK_FIELDS = {
+    "Analysis Options - Cracking Analysis Options": ("ReinfSource", "TopBarSize", "TopSpacing", "BotBarSize",
+                                                     "BotSpacing", "MinTenRat", "MinCompRat"),
+    "Area Assignments - Floor Cracking": ("UniqueName", "Consider"),
+    "Frame Assignments - Floor Cracking": ("UniqueName", "Consider"),
+    "Load Case Definitions - Nonlinear Static": ("Name", "MassSource", "InitialCond", "NonlinCase", "LoadType",
+                                                 "LoadName", "LoadSF", "GeoNonlin", "ResultsType", "CrackedOpt",
+                                                 "LongTermOpt", "CreepCoeff", "ShrnkStrain", "GUID"),
+    "Reinforcing Bar Sizes": ("Name", "Diameter", "Area", "GUID"),
+}
+_crack_get = _Tables.GetTableForEditingArray
+_crack_apply = _Tables.ApplyEditedTables
+
+
+def _crack_store(self):
+    if not hasattr(self, "crack_store"):
+        self.crack_store = {
+            "Analysis Options - Cracking Analysis Options": [
+                {"ReinfSource": "Quick", "TopBarSize": "18", "TopSpacing": "0.28", "BotBarSize": "18",
+                 "BotSpacing": "0.0705", "MinTenRat": "0.0018", "MinCompRat": "0"}],
+            "Reinforcing Bar Sizes": [{"Name": "12", "Diameter": "0.012", "Area": "0.0001", "GUID": ""},
+                                      {"Name": "18", "Diameter": "0.018", "Area": "0.00025", "GUID": ""}]}
+    return self.crack_store
+
+
+def _crack_get_table(self, key, group, version, fields, n, data):
+    if key in _CRACK_FIELDS:
+        rows = _crack_store(self).get(key, [])
+        flds = _CRACK_FIELDS[key]
+        return [1, flds, len(rows), tuple(str(r.get(f, "")) for r in rows for f in flds), 0]
+    return _crack_get(self, key, group, version, fields, n, data)
+
+
+def _crack_apply_tables(self, fill, *a):
+    key, rows = self.pending
+    if key in _CRACK_FIELDS:
+        store = _crack_store(self)
+        if key == "Load Case Definitions - Nonlinear Static":
+            cases = self.model.LoadCases
+            for r in rows:
+                if r.get("Name") and r["Name"] not in cases.names:
+                    cases.names.append(r["Name"])
+                    cases.types[r["Name"]] = 2
+            rows = [{**r, "ShrnkStrain": r.get("ShrnkStrain", "")} for r in rows]
+        store[key] = [dict(r) for r in rows]
+        return [0, 0, 0, 0, "Import Control for Errors:  Abort import after 20 errors"]
+    return _crack_apply(self, fill, *a)
+
+
+_Tables.GetTableForEditingArray = _crack_get_table
+_Tables.ApplyEditedTables = _crack_apply_tables

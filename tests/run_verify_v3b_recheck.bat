@@ -1,0 +1,4 @@
+@echo off
+rem V3 batch 3: re-run of the models whose checks were corrected (2-005 centre joints, 2-007 jt 9, 2-015).
+if not exist "%~dp0results" mkdir "%~dp0results"
+"%~dp0..\server\.venv\Scripts\python" "%~dp0verify\verify_v3.py" --only "Example 2-005a-thick" --only "Example 2-005b-thick" --only "Example 2-005c-thick" --only "Example 2-005c-thin" --only "Example 2-005d-thick" --only "Example 2-005d-thin" --only "Example 2-005e-thick" --only "Example 2-005f-thick" --only "Example 2-005g-thick" --only "Example 2-005g-thin" --only "Example 2-005h-thick" --only "Example 2-005h-thin" --only "Example 2-005i-thick" --only "Example 2-007-thin" --only "Example 2-007-thick" --only "Example 2-015a-thin" --only "Example 2-015a-thick" --only "Example 2-015b-thin" --only "Example 2-015b-thick" --only "Example 2-015c-thick" --only "Example 2-015d-thick" %* > "%~dp0results\verify_v3b_recheck.txt" 2>&1

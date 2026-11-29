@@ -2935,3 +2935,71 @@ def test_030_etabs_link_u3_read_from_table(monkeypatch):
     r = call("define_link_property", {"software": "ETABS", "name": "L3",
                                       "stiffness": {"U1": 100.0, "U2": 200.0, "U3": 300.0}})
     assert not r.get("_error") and r["read_back"]["stiffness"]["U3"] == 300.0 and r["read_back"]["u3_from_table"], r
+
+
+def test_031_cracked_slab_analysis(tmp_path, monkeypatch):
+    """0.31.0: cracking analysis options and nonlinear cracked load cases through the program tables (ETABS, SAFE);
+    refused in SAP2000; long-term values required; read back."""
+    monkeypatch.setenv("CSI_MCP_OUTPUT", str(tmp_path))
+    for sw in ("ETABS", "SAFE"):
+        sap = fresh(sw)
+        opts = {"software": sw, "reinforcement_source": "quick", "top_bar_size": "18", "top_spacing": 0.25,
+                "bottom_bar_size": "12", "bottom_spacing": 0.1, "minimum_tension_ratio": 0.0018,
+                "minimum_compression_ratio": 0.0}
+        r = call("set_cracking_analysis_options", {**opts, "dry_run": True})
+        assert r["dry_run"] and r["would"]["before"]["top_spacing"] == 0.28, r
+        r = call("set_cracking_analysis_options", opts)
+        assert not r.get("_error") and "not_kept_as_given" not in r, r
+        assert r["read_back"]["bottom_bar_size"] == "12" and r["read_back"]["top_spacing"] == 0.25, r
+        bad = call("set_cracking_analysis_options", {**opts, "top_bar_size": "99"})
+        assert bad.get("_error") and "99" in str(bad), bad
+        bad = call("set_cracking_analysis_options", {**opts, "reinforcement_source": "user_and_designed"})
+        assert bad.get("_error"), bad
+        r = call("set_cracking_analysis_options", {"software": sw, "reinforcement_source": "user_and_designed",
+                                                   "minimum_tension_ratio": 0.002, "minimum_compression_ratio": 0.0})
+        assert r["read_back"] == {"reinforcement_source": "user_and_designed", "minimum_tension_ratio": 0.002,
+                                  "minimum_compression_ratio": 0.0}, r
+        r = call("set_cracking_analysis_options", {**opts, "considered": {"areas": ["A1"]}})
+        assert r["floor_cracking_read_back"] == {"areas": {"A1": True}} and "not_kept_as_given" not in r, r
+        nc = call("set_cracking_analysis_options", {**opts, "not_considered": {"areas": ["A1"]}})
+        if sw == "SAFE":
+            assert nc.get("_error") and "SAFE 23.3" in str(nc), nc
+        else:
+            assert nc["floor_cracking_read_back"] == {"areas": {"A1": False}}, nc
+        bad = call("set_cracking_analysis_options", {**opts, "considered": {"areas": ["NOPE"]}})
+        assert bad.get("_error") and "NOPE" in str(bad), bad
+        pat = sap.LoadPatterns.names[0]
+        case = {"software": sw, "name": "CRK", "loads": [{"pattern": pat, "factor": 1.0}], "term": "long_term",
+                "creep_coefficient": 2.5, "shrinkage_strain": 0.00025}
+        bad = call("define_cracked_load_case", {**case, "creep_coefficient": None})
+        assert bad.get("_error"), bad
+        bad = call("define_cracked_load_case", {**case, "loads": [{"pattern": "NOPE", "factor": 1.0}]})
+        assert bad.get("_error") and "NOPE" in str(bad), bad
+        r = call("define_cracked_load_case", case)
+        assert not r.get("_error") and "not_kept_as_given" not in r, r
+        assert r["read_back"]["term"] == "long_term" and r["read_back"]["creep_coefficient"] == 2.5, r
+        assert r["read_back"]["shrinkage_strain"] == 0.00025 and r["read_back"]["loads"] == [
+            {"pattern": pat, "factor": 1.0}], r
+        assert "CRK" in sap.LoadCases.names
+        again = call("define_cracked_load_case", case)
+        assert again.get("_error") and "exists" in str(again), again
+        r = call("define_cracked_load_case", {"software": sw, "name": "CRK", "loads": [{"pattern": pat,
+                                              "factor": 1.2}], "term": "short_term", "replace": True})
+        assert r["read_back"]["term"] == "short_term" and r["read_back"]["loads"][0]["factor"] == 1.2, r
+        bad = call("define_cracked_load_case", {"software": sw, "name": sap.LoadCases.names[0],
+                                                "loads": [{"pattern": pat, "factor": 1.0}], "term": "short_term",
+                                                "replace": True})
+        assert bad.get("_error") and "nonlinear static" in str(bad), bad
+    fresh("SAP2000")
+    bad = call("define_cracked_load_case", {"software": "SAP2000", "name": "X", "loads": [{"pattern": "Dead",
+                                            "factor": 1.0}], "term": "short_term"})
+    assert bad.get("_error"), bad
+
+
+def test_031_etabs_area_mesh_dry_run(tmp_path, monkeypatch):
+    """0.31.0: set_area_mesh in ETABS failed on a load_type guard misplaced by the 0.25.1 merge (V5 run, 29 Nov)."""
+    monkeypatch.setenv("CSI_MCP_OUTPUT", str(tmp_path))
+    fresh("ETABS")
+    r = call("set_area_mesh", {"software": "ETABS", "area_names": ["A1"], "method": "auto_mesh", "mode": "max_size",
+                               "max_size_1": 1.0, "max_size_2": 1.0, "dry_run": True})
+    assert "load_type" not in str(r), r

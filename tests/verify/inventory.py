@@ -1,6 +1,6 @@
 r"""V1 step 1 - inventory of CSI verification models (read only, no analysis).
 
-    run_verify_inventory.bat [--hidden] [--v3]      Output: tests\results\verify\inventory\<model>.json + inventory.txt
+    run_verify_inventory.bat [--hidden] [--v3 | --v3b]      Output: tests\results\verify\inventory\<model>.json + inventory.txt
 
 Copies each selected model from "CSI Solved Examples" to tests\results\verify\models (the originals are never
 opened), opens the copy in a scratch instance of its program and records what the expected-value files need:
@@ -30,6 +30,11 @@ if "--v3" in sys.argv:
     from expected_v3 import CANDIDATES  # noqa: E402
     MODELS.clear()
     MODELS.update(CANDIDATES)
+if "--v3b" in sys.argv:
+    # V3 batch 3 candidates (SAP2000 tendons, shells, planes, asolids, solids, links)
+    from expected_v3 import CANDIDATES_B  # noqa: E402
+    MODELS.clear()
+    MODELS.update(CANDIDATES_B)
 (OUT / "inventory").mkdir(parents=True, exist_ok=True)
 
 

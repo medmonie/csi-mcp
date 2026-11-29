@@ -412,11 +412,9 @@ def read_case(sap: Any, sw: str, name: str) -> dict[str, Any]:
         "nonlinear: steps, damping, integration, geometric nonlinearity, initial case), nonlinear modal (FNA) "
         "time-history, steady-state, ]][[S:power-spectral-density, ]][[ES:or ]]hyperstatic load case (secondary forces of a linear "
         "static case, e.g. post-tensioning[[EF:; ETABS / SAFE compute them from tendon loads only - a base case without "
-        "tendons gives no results]]). Every value from the designer.[[E: ETABS takes all but hyperstatic "
-        "through its load case tables; its PSD table import makes a steady-state case (measured), so no PSD here; its "
-        "steady-state cases keep the program's hysteretic damping (stiffness coefficient 0.05, read back; its table "
-        "import is refused) and their results are read with query_database_table 'Joint Displacements' (Real / Imag "
-        "rows).]] "
+        "tendons gives no results]]). Every value from the designer.[[E: ETABS: through its case tables; no PSD "
+        "(imports as steady state); steady state keeps hysteretic damping 0.05 (import refused), results via "
+        "query_database_table 'Joint Displacements' (Real / Imag).]] "
         "Answers with the case read back.", "Definitions", "edit", AdvCaseP,
         options={"type": {"buckling": "ES", "linear_direct_history": "ES", "nonlinear_direct_history": "ES",
                           "nonlinear_modal_history": "ES", "steady_state": "ES", "power_spectral_density": "S"}},

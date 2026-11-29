@@ -108,10 +108,6 @@ def _etabs_mesh(p: MeshP) -> dict[str, Any]:
     size = min(p.max_size_1, p.max_size_2) if p.mode == "max_size" else 0.0
     sap = bridge.sap_model(p.software)
     areas = _targets(sap, "AreaObj", p.area_names, p.group, "areas")
-    if p.load_type == "uniform_to_frame" and p.software in ("ETABS", "SAFE"):
-        status, _ = split_result(sap.AreaObj.GetLoadUniformToFrame(areas[0]))
-        if status == -100:
-            raise CSIValidationError("This build cannot read uniform-to-frame assignments through the CSI API.")
     _, wf, wrows = db_edit.read_table(sap, WALL_MESH)
     wall_names = {r.get("UniqueName") for r in wrows}
     walls = [a for a in areas if a in wall_names]
@@ -339,6 +335,10 @@ def assign_area_load(p: AreaLoadP) -> dict[str, Any]:
     dkey = p.direction.replace(" ", "").replace("_", "").replace("-", "").lower()
     if p.load_type != "surface_pressure" and dkey not in _FRAME_DIRS:
         raise CSIValidationError(f"Direction '{p.direction}' is not supported.", hint=f"Use one of {list(_FRAME_DIRS)}.")
+    if p.load_type == "uniform_to_frame" and p.software in ("ETABS", "SAFE"):
+        status, _ = split_result(sap.AreaObj.GetLoadUniformToFrame(areas[0]))
+        if status == -100:
+            raise CSIValidationError("This build cannot read uniform-to-frame assignments through the CSI API.")
     plan: dict[str, Any] = {"load_type": p.load_type, "load_pattern": p.load_pattern, "value": p.value,
                             "areas": len(areas), "first_areas": areas[:20], "replace_existing": p.replace,
                             "units": describe_units(p.units)}

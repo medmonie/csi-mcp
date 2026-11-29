@@ -1,7 +1,7 @@
 r"""V3 (roadmap 8.16): features checked on copies of CSI's own verification examples (batch 1 in 0.27.0, batch 2
 29 Nov: the examples whose features the MCP reads, values from SAP2000_Verification.xls and the ETABS / SAFE PDFs).
 
-    run_verify_v3.bat [--hidden] [--only "Example 7-002"]
+    run_verify_v3.bat [--hidden] [--only "Example 7-002"] [--b3]
     Output: tests\results\verify_v3.txt, tests\results\verify\v3_results.csv
 
 Same rules as V1 (verify_v1.py): a fresh copy of each model (originals are never opened in place), run_analysis,
@@ -9,7 +9,8 @@ every value read through get_results exactly as Claude would call it, graded aga
 (MATCH within the printed rounding or 0.05 %, CLOSE within 1 %, DIFF beyond, MISSING when the row is not found).
 Expected values live in expected_v3.py (taken from CSI's PDFs; local only, never published).
 
-Selections (combined): {"joint": name} | {"link": name} | {"frame": name, "at": fraction of length or "absmax"} |
+Selections (combined): {"joint": name} | {"avg": [joints], "absavg": bool} (average over joints, batch 3) |
+{"point": joint, "area" / "solid": object} (stress rows at a joint of an element) | {"link": name} | {"frame": name, "at": fraction of length or "absmax"} |
 {"mode": n} | {"step": x} (StepNum equal to x - a step number or a time; step "step_by_step") | {"steptype": "Max"} | {"any": True} / {} (the largest magnitude
 among the remaining rows of the case, sign kept) | {"at_def": x, "def_comp": "U1|U2|U3"} (the step whose link
 deformation is x). KNOWN: a DIFF that is explained in the check's "known" note (counted apart, not a failure). comp "A|B" takes the largest of the components.
@@ -22,6 +23,7 @@ import os
 import sys
 import time
 from collections import defaultdict
+from decimal import Decimal
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -40,6 +42,10 @@ MODELS.update(MODELS_V3)
 args = sys.argv[1:]
 visible = "--hidden" not in args
 only_models = [args[i + 1] for i, a in enumerate(args) if a == "--only" and i + 1 < len(args)]
+if "--b3" in args:
+    # batch 3 only (run_verify_v3b.bat)
+    from expected_v3 import B3  # noqa: E402
+    only_models = sorted({c["model"] for c in B3})
 
 
 def run(action, params):
@@ -51,8 +57,8 @@ def run(action, params):
 
 def grade(ours: float, pub: float) -> tuple[str, float]:
     rel = abs(ours - pub) / abs(pub) if pub else (0.0 if abs(ours) < 1e-9 else float("inf"))
-    s = repr(float(pub))
-    dec = len(s.split(".")[1].rstrip("0")) if "." in s and "e" not in s else 0
+    # decimals as printed (1.7e-06 has 7: before batch 3 an exponent form counted as 0 decimals)
+    dec = max(0, -Decimal(repr(float(pub))).normalize().as_tuple().exponent)
     if abs(ours - pub) <= 0.5 * 10 ** (-dec) * 1.001 + 1e-12 or rel <= 5e-4:
         return "MATCH", rel
     return ("CLOSE", rel) if rel <= 0.01 else ("DIFF", rel)
@@ -62,8 +68,24 @@ def pick(check, rows):
     sel, comp = check["sel"], check["comp"]
     if check["case"] is not None:
         rows = [r for r in rows if str(r.get("LoadCase")) == check["case"]]
+    if "avg" in sel:
+        # CSI publishes some values as the average of several joints (2-002: "average of jts 7 and 14"; "absavg":
+        # average of the absolute values)
+        comps = comp.split("|")
+        per = []
+        for j in sel["avg"]:
+            v = [float(r[k]) for r in rows if str(r.get("Joint")) == j for k in comps if r.get(k) is not None]
+            if not v:
+                return None, f"no row for joint {j}"
+            x = max(v, key=abs)
+            per.append(abs(x) if sel.get("absavg") else x)
+        v = sum(per) / len(per)
+        return (abs(v) if check["abs"] else v), f"joints {sel['avg']}: {[round(x, 6) for x in per]}"
     if "joint" in sel:
         rows = [r for r in rows if str(r.get("Joint")) == sel["joint"]]
+    for key, col in (("point", "PointElm"), ("area", "Area"), ("solid", "Solid")):
+        if key in sel:
+            rows = [r for r in rows if str(r.get(col)) == str(sel[key])]
     if "link" in sel:
         rows = [r for r in rows if str(r.get("Link")) == sel["link"]]
     if "frame" in sel:
@@ -164,7 +186,8 @@ for sw in programs:
                     c = {**c, "sel": {"step": best[1]}, "step": "step_by_step"}
                 cases = [c["case"]] if c["case"] else ran
                 # a joint check reads that joint only (long time histories pass max_rows for all joints)
-                names = [c["sel"]["joint"]] if "joint" in c["sel"] and c["step"] == "step_by_step" else None
+                names = ([c["sel"]["joint"]] if "joint" in c["sel"] and c["step"] == "step_by_step" else
+                         list(c["sel"]["avg"]) if "avg" in c["sel"] and c["rt"].startswith("joint_") else None)
                 key = (c["rt"], tuple(cases), c["units"], c["step"], tuple(names or ()))
                 if key not in cache:
                     q = {"software": sw, "result_type": c["rt"], "units": c["units"], "load_cases_or_combos": cases,

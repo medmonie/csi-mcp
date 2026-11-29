@@ -22,6 +22,10 @@ from safety import staged_file  # noqa: E402
 MIN = {"ETABS": "ETABS 18", "SAP2000": "SAP2000 21", "SAFE": "SAFE 20"}
 
 
+# CSI's published values (local only, never in the source zip)
+LOCAL_ONLY = ("expected_v1.py", "expected_v3.py", "expected_v4s.py")
+
+
 def source_archive(dist: Path) -> None:
     patterns = (".gitignore", "README.md", "CHANGELOG.md", "LICENSE.md", "ROADMAP.md", "build_package.bat",
                 "setup_server.bat", "publish_to_github.bat", "package/*.bat", "package/INSTALL.txt",
@@ -32,7 +36,7 @@ def source_archive(dist: Path) -> None:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as archive:
             for pattern in patterns:
                 for path in sorted(ROOT.glob(pattern)):
-                    if path.is_file() and not path.is_symlink() and path.name not in ("expected_v1.py", "expected_v3.py"):
+                    if path.is_file() and not path.is_symlink() and path.name not in LOCAL_ONLY:
                         archive.write(path, "csi-mcp/" + path.relative_to(ROOT).as_posix())
 
 
