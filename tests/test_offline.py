@@ -2483,3 +2483,28 @@ def test_025_selection_and_delete():
     fresh("ETABS")
     bad = call("delete_objects", {"software": "ETABS", "kind": "cables", "names": ["C1"]})
     assert bad["_error"], bad
+
+
+def test_026_call_api_read():
+    sap = fresh("SAP2000")
+    r = call("call_api_read", {"software": "SAP2000", "path": "FrameObj", "method": "GetSection", "args": ["F1"]})
+    assert "_error" not in r and r["return_code"] == 0 and r["outputs"][0] == sap.FrameObj.GetSection("F1")[0], r
+    r = call("call_api_read", {"software": "SAP2000", "path": "FrameObj", "method": "GetNameList", "max_items": 1})
+    assert r["outputs"][0] == len(sap.FrameObj.names) and r["outputs"][1]["total"] == len(sap.FrameObj.names), r
+    r = call("call_api_read", {"software": "SAP2000", "path": "FrameObj", "method": "Count"})
+    assert r["value"] == len(sap.FrameObj.names), r
+    r = call("call_api_read", {"software": "SAP2000", "method": "GetModelFilename"})
+    assert "value" in r, r
+    for bad in ({"path": "FrameObj", "method": "SetSection", "args": ["F1", "X"]},          # not a read method
+                {"path": "DatabaseTables", "method": "GetTableForDisplayCSVFile"},         # writes a file
+                {"path": "FrameObj._x"}, {"path": "FrameObj.GetSection"},                  # not interfaces
+                {"path": "NoSuchThing"}, {"path": "FrameObj", "method": "GetNothing"}):
+        r = call("call_api_read", {"software": "SAP2000", **bad})
+        assert r["_error"], (bad, r)
+    assert sap.FrameObj.GetSection("F1")[0] != "X"
+    listing = call("call_api_read", {"software": "SAP2000", "path": "FrameObj"})
+    names = [m["method"] for m in listing["readable_methods"]]
+    assert "GetSection" in names and "SetSection" not in names, listing
+    root = call("call_api_read", {"software": "SAP2000"})
+    assert "FrameObj" in root["sub_interfaces"], root
+    assert ACTIONS["call_api_read"].kind == "read"

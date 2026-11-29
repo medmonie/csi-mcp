@@ -180,3 +180,53 @@ def test_tunnel_launcher(monkeypatch, capsys):
     assert tunnel.run("SAFE") == 17
     assert calls[0][3].endswith("--program SAFE --chatgpt")
     assert "--mcp.stdio-send-initialized-notification" in calls[0] and "test-placeholder" not in str(calls)
+
+
+def test_batches():
+    """MCP 2025-03-26: a server MUST accept JSON-RPC batches (0.26.0). Replies come back as one array."""
+    async def session():
+        proc = await asyncio.create_subprocess_exec(sys.executable, str(ROOT / "server/server.py"), "--program",
+                                                    "SAP2000", stdin=asyncio.subprocess.PIPE,
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                                                    limit=4 << 20)
+
+        async def send(obj):
+            proc.stdin.write((json.dumps(obj) + "\n").encode())
+            await proc.stdin.drain()
+
+        async def receive():
+            return json.loads(await proc.stdout.readline())
+
+        try:
+            await send([{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "b", "version": "1"}}}])
+            got = await receive()
+            assert isinstance(got, list) and got[0]["id"] == 1 and got[0]["error"]["code"] == -32600
+            await send({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {
+                "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "b", "version": "1"}}})
+            assert (await receive())["result"]["protocolVersion"] == "2025-03-26"
+            await send([{"jsonrpc": "2.0", "method": "notifications/initialized"}])   # notifications only: no reply
+            await send([{"jsonrpc": "2.0", "id": "a", "method": "tools/list"},
+                        {"jsonrpc": "2.0", "id": "b", "method": "ping"},
+                        {"jsonrpc": "2.0", "method": "notifications/unknown"},
+                        42,
+                        {"jsonrpc": "2.0", "id": "c", "method": "bogus"}])
+            got = await receive()
+            assert isinstance(got, list) and len(got) == 4, got
+            by_id = {r.get("id"): r for r in got}
+            assert by_id["a"]["result"]["tools"][0]["name"] == "sap2000"
+            assert by_id["b"]["result"] == {}
+            assert by_id[None]["error"]["code"] == -32600 and by_id["c"]["error"]["code"] == -32601
+            await send([])
+            assert (await receive())["error"]["code"] == -32600
+            await send({"jsonrpc": "2.0", "id": 3, "method": "ping"})
+            assert (await receive())["id"] == 3
+            proc.stdin.close()
+            assert await proc.stdout.read() == b""
+            assert await proc.wait() == 0
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+
+    asyncio.run(asyncio.wait_for(session(), timeout=60))

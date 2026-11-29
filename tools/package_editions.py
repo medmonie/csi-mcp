@@ -26,7 +26,7 @@ def source_archive(dist: Path) -> None:
     patterns = (".gitignore", "README.md", "CHANGELOG.md", "LICENSE.md", "ROADMAP.md", "build_package.bat",
                 "setup_server.bat", "publish_to_github.bat", "package/*.bat", "package/INSTALL.txt",
                 "server/*.py", "server/requirements.txt", "server/programs/*.py", "tools/*.py", "tools/*.bat",
-                "docs/*.md", "docs/api/*.json", "docs/api/methods.csv", "tests/*.py", "tests/*.bat",
+                "docs/*.md", "docs/api/*.json", "docs/api/methods.csv", "docs/api/coverage.csv", "tests/*.py", "tests/*.bat",
                 "tests/verify/*.py", "tests/verify/*.bat")
     with staged_file(dist / "CsiMcp-source.zip", overwrite=True) as tmp:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as archive:

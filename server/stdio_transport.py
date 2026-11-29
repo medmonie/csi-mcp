@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 MAX_FRAME = 8 << 20     # the largest request the action schemas allow (20 000 table rows) is a few MiB
 MAX_RESPONSE = 8 << 20
+MAX_BATCH = 64          # members of one JSON-RPC batch (the pending-request limit is 64 as well)
 _ID = rb'(-?\d{1,18}|"[^"\\]{0,128}")'
 # the id is read only where it cannot belong to a nested object: before params at the very start of the frame
 # (Python SDK order) or as the last member before the closing brace (TypeScript SDK order: method, params, jsonrpc, id)
@@ -47,6 +48,16 @@ def _read_frame(stream: BinaryIO) -> bytes | Oversized | None:
     return line
 
 
+class _Batch:
+    """Replies of one JSON-RPC batch, sent together as one array."""
+
+    def __init__(self) -> None:
+        self.waiting: set = set()
+        self.replies: list = []
+        self.complete = False
+        self.sent = False
+
+
 def _invalid_constant(value: str):
     raise ValueError("non-finite JSON number")
 
@@ -69,17 +80,102 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
     lock = anyio.Lock()
     credits, last = 32.0, time.monotonic()
 
+    batch_of: dict = {}     # request id -> the batch it came in
+
     async def write(data: bytes) -> None:
         async with lock:
             await anyio.to_thread.run_sync(stdout.write, data + b"\n")
             await anyio.to_thread.run_sync(stdout.flush)
 
-    async def error(rid, code, message):
-        await write(json.dumps({"jsonrpc": "2.0", "id": rid,
-                                "error": {"code": code, "message": message}}).encode())
+    async def deliver(batch: "_Batch | None", reply: dict | bytes) -> None:
+        """One reply: written at once, or kept until every request of its batch is answered."""
+        if batch is None:
+            await write(reply if isinstance(reply, bytes) else json.dumps(reply).encode())
+            return
+        batch.replies.append(json.loads(reply) if isinstance(reply, bytes) else reply)
+        await flush(batch)
+
+    async def flush(batch: "_Batch") -> None:
+        if batch.complete and not batch.waiting and batch.replies and not batch.sent:
+            batch.sent = True
+            await write(json.dumps(batch.replies).encode())
+
+    async def error(rid, code, message, batch: "_Batch | None" = None):
+        await deliver(batch, {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}})
+
+    async def handle(msg, batch: "_Batch | None") -> None:
+        nonlocal state, init_id, credits, last
+        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
+            await error(None, -32600, "Invalid request", batch)
+            return
+        method, rid = msg.get("method"), msg.get("id")
+        if "method" not in msg and ("error" in msg or "result" in msg):
+            # This tools-only server makes no requests to the client.
+            return
+        notification = "id" not in msg
+        if not isinstance(method, str) or (not notification and type(rid) not in (int, str)):
+            await error(None, -32600, "Invalid request", batch)
+            return
+        if "result" in msg or "error" in msg:
+            if not notification:
+                await error(rid, -32600, "Mixed request and response fields", batch)
+            return
+        if not notification and method not in methods:
+            await error(rid, -32601, "Method not found", batch)
+            return
+        if batch is not None and method == "initialize":
+            # MCP 2025-03-26: the initialize request MUST NOT be part of a JSON-RPC batch
+            await error(rid, -32600, "initialize cannot be sent in a batch", batch)
+            return
+        try:
+            if "params" in msg and not isinstance(msg["params"], dict):
+                raise ValueError("params must be an object")
+            if notification:
+                types.ClientNotification.model_validate(msg, strict=True)
+            else:
+                types.ClientRequest.model_validate(msg, strict=True)
+            envelope = types.JSONRPCMessage.model_validate(msg, strict=True)
+        except (ValueError, ValidationError, RecursionError):
+            if not notification:
+                await error(rid, -32602, "Invalid request parameters", batch)
+            return
+        if notification:
+            if method == "notifications/initialized" and state == "negotiated":
+                state = "ready"
+            elif state != "ready" or method == "notifications/initialized":
+                return
+            elif (method == "notifications/cancelled" and may_cancel is not None
+                  and not may_cancel(msg.get("params", {}).get("requestId"))):
+                return
+        else:
+            if len(pending) >= 64:
+                await error(rid, -32000, "Too many pending requests", batch)
+                return
+            if rid in pending:
+                await error(rid, -32600, "Request ID already in use", batch)
+                return
+            if method == "initialize" and state == "new":
+                state, init_id = "initializing", rid
+            elif method == "initialize" or (state != "ready" and method != "ping"):
+                await error(rid, -32600, "Invalid request for the current initialization state", batch)
+                return
+            if method == "tools/call":
+                if msg["params"].get("name") not in tool_names:
+                    await error(rid, -32602, "Unknown tool", batch)
+                    return
+                now = time.monotonic()
+                credits, last = min(32.0, credits + (now - last) * 8), now
+                if credits < 1:
+                    await error(rid, -32000, "CSI tool call rate exceeded. This call did not start.", batch)
+                    return
+                credits -= 1
+            pending.add(rid)
+            if batch is not None:
+                batch.waiting.add(rid)
+                batch_of[rid] = batch
+        await source.send(SessionMessage(envelope))
 
     async def read():
-        nonlocal state, init_id, credits, last
         async with source:
             while True:
                 line = await anyio.to_thread.run_sync(_read_frame, stdin)
@@ -97,83 +193,39 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
                 except (ValueError, RecursionError):
                     await error(None, -32700, "Parse error")
                     continue
-                if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
-                    await error(None, -32600, "Invalid request")
+                if not isinstance(msg, list):
+                    await handle(msg, None)
                     continue
-                method, rid = msg.get("method"), msg.get("id")
-                if "method" not in msg and ("error" in msg or "result" in msg):
-                    # This tools-only server makes no requests to the client.
+                # JSON-RPC batch (MCP 2025-03-26 servers MUST accept them): each member is handled as its own
+                # message; the replies go back as one array once every request of the batch is answered.
+                if not msg or len(msg) > MAX_BATCH:
+                    await error(None, -32600, "Invalid request" if not msg else f"Batch over {MAX_BATCH} messages")
                     continue
-                notification = "id" not in msg
-                if not isinstance(method, str) or (not notification and type(rid) not in (int, str)):
-                    await error(None, -32600, "Invalid request")
-                    continue
-                if "result" in msg or "error" in msg:
-                    if not notification:
-                        await error(rid, -32600, "Mixed request and response fields")
-                    continue
-                if not notification and method not in methods:
-                    await error(rid, -32601, "Method not found")
-                    continue
-                try:
-                    if "params" in msg and not isinstance(msg["params"], dict):
-                        raise ValueError("params must be an object")
-                    if notification:
-                        types.ClientNotification.model_validate(msg, strict=True)
-                    else:
-                        types.ClientRequest.model_validate(msg, strict=True)
-                    envelope = types.JSONRPCMessage.model_validate(msg, strict=True)
-                except (ValueError, ValidationError, RecursionError):
-                    if not notification:
-                        await error(rid, -32602, "Invalid request parameters")
-                    continue
-                if notification:
-                    if method == "notifications/initialized" and state == "negotiated":
-                        state = "ready"
-                    elif state != "ready" or method == "notifications/initialized":
-                        continue
-                    elif (method == "notifications/cancelled" and may_cancel is not None
-                          and not may_cancel(msg.get("params", {}).get("requestId"))):
-                        continue
-                else:
-                    if len(pending) >= 64:
-                        await error(rid, -32000, "Too many pending requests")
-                        continue
-                    if rid in pending:
-                        await error(rid, -32600, "Request ID already in use")
-                        continue
-                    if method == "initialize" and state == "new":
-                        state, init_id = "initializing", rid
-                    elif method == "initialize" or (state != "ready" and method != "ping"):
-                        await error(rid, -32600, "Invalid request for the current initialization state")
-                        continue
-                    if method == "tools/call":
-                        if msg["params"].get("name") not in tool_names:
-                            await error(rid, -32602, "Unknown tool")
-                            continue
-                        now = time.monotonic()
-                        credits, last = min(32.0, credits + (now - last) * 8), now
-                        if credits < 1:
-                            await error(rid, -32000, "CSI tool call rate exceeded. This call did not start.")
-                            continue
-                        credits -= 1
-                    pending.add(rid)
-                await source.send(SessionMessage(envelope))
+                batch = _Batch()
+                for member in msg:
+                    await handle(member, batch)
+                batch.complete = True
+                await flush(batch)
 
     async def output():
         nonlocal state, init_id
         async with sink:
             async for message in sink:
                 response = message.message.root
+                batch = None
                 if isinstance(response, (types.JSONRPCResponse, types.JSONRPCError)):
                     pending.discard(response.id)
+                    batch = batch_of.pop(response.id, None)
+                    if batch is not None:
+                        batch.waiting.discard(response.id)
                     if state == "initializing" and response.id == init_id:
                         state = "negotiated" if isinstance(response, types.JSONRPCResponse) else "new"
                 data = response.model_dump_json(by_alias=True, exclude_none=True).encode()
                 if len(data) > MAX_RESPONSE and isinstance(response, types.JSONRPCResponse):
-                    await error(response.id, -32603, "Result exceeds delivery limit. Inspect edits before retrying.")
+                    await error(response.id, -32603, "Result exceeds delivery limit. Inspect edits before retrying.",
+                                batch)
                 else:
-                    await write(data)
+                    await deliver(batch, data)
 
     async with anyio.create_task_group() as group:
         group.start_soon(read)

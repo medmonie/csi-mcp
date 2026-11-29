@@ -927,3 +927,4 @@ import geometry89  # noqa: E402,F401 - registers divide / join / trim / extend f
 import grids810  # noqa: E402,F401 - registers grid systems / coordinate systems and SAP2000 constraints
 import cases86  # noqa: E402,F401 - registers buckling, direct / FNA time history, steady state, PSD, hyperstatic cases
 import assign811  # noqa: E402,F401 - registers lateral bracing, T/C limits, design procedure, panel zones, point axes, edge constraints
+import raw_api  # noqa: E402,F401 - registers call_api_read (read-only raw API, roadmap 8.15)

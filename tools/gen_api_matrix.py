@@ -187,18 +187,24 @@ def runtime(data: dict) -> dict:
     return probe
 
 
-def summary(data: dict, probe: dict) -> None:
+def summary(data: dict, probe: dict, used: dict | None = None) -> None:
+    """used: {interface: {program: methods used by MCP actions}} from tools/gen_coverage.py (8.14)."""
+    used = used or {}
     ifaces = sorted({i for p in PROGRAMS for i in data.get(p, {})})
     sap_props = {p: data.get(p, {}).get("cSapModel", {}).get("properties", {}) for p in PROGRAMS}
     iface_to_prop = {iface: prop for p in PROGRAMS for prop, iface in sap_props[p].items()}
     lines = ["# CSI API capability matrix", "",
-             f"Generated {time.strftime('%Y-%m-%d %H:%M')} by tools/gen_api_matrix.py from the type libraries "
-             "installed on this PC. Full member list with signatures: [api/methods.csv](api/methods.csv); per "
+             f"Updated {time.strftime('%Y-%m-%d %H:%M')}. Interfaces and methods: tools/gen_api_matrix.py, from the "
+             "type libraries installed on the PC with the CSI programs (ETABS 23.2, SAP2000 27.1, SAFE 23.3 when "
+             "dumped on 26 Nov 2026). Full member list with signatures: [api/methods.csv](api/methods.csv); per "
              "library: api/<lib>.json; run-time probe: api/runtime_probe.json.", "",
              "Methods per interface in each program's library, and whether the SapModel property that returns it "
              "answered at run time (blank model, hidden instance). A method present in SAFE's library is not proof "
-             "SAFE implements it: check the run-time column and test before relying on it.", "",
-             "| interface | SapModel property | ETABS | SAP2000 | SAFE | runtime E / S / F |", "|---|---|---|---|---|---|"]
+             "SAFE implements it: check the run-time column and test before relying on it. Column 'used by MCP' = "
+             "methods of the interface that the MCP actions offered in that program call (tools/gen_coverage.py; per "
+             "action: [API_COVERAGE.md](API_COVERAGE.md), per method: [api/coverage.csv](api/coverage.csv)).", "",
+             "| interface | SapModel property | ETABS | SAP2000 | SAFE | runtime E / S / F | used by MCP E / S / F |",
+             "|---|---|---|---|---|---|---|"]
     for iface in ifaces:
         counts = [len(data.get(p, {}).get(iface, {}).get("methods", {})) or "" for p in PROGRAMS]
         prop = iface_to_prop.get(iface, "")
@@ -206,10 +212,14 @@ def summary(data: dict, probe: dict) -> None:
         for p in PROGRAMS:
             e = probe.get(p, {}).get("sapmodel", {}).get(prop) if prop else None
             rt.append("" if e is None else ("ok" if e.get("ok") else "no"))
-        lines.append(f"| {iface} | {prop} | {counts[0]} | {counts[1]} | {counts[2]} | {' / '.join(rt) if prop else ''} |")
+        u = used.get(iface, {})
+        use = " / ".join(str(u.get(p, 0)) if counts[i] else "" for i, p in enumerate(PROGRAMS)) if u else ""
+        lines.append(f"| {iface} | {prop} | {counts[0]} | {counts[1]} | {counts[2]} | {' / '.join(rt) if prop else ''} "
+                     f"| {use} |")
     for p in PROGRAMS:
         lines += ["", f"- {p}: {len(data.get(p, {}))} interfaces, "
-                      f"{sum(len(v['methods']) for v in data.get(p, {}).values())} methods"]
+                      f"{sum(len(v['methods']) for v in data.get(p, {}).values())} methods"
+                      + (f", {sum(u.get(p, 0) for u in used.values())} used by MCP actions" if used else "")]
     (ROOT / "docs" / "API_MATRIX.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("docs/API_MATRIX.md written", flush=True)
 
@@ -220,4 +230,5 @@ if __name__ == "__main__":
     if not probe and (OUT / "runtime_probe.json").exists():
         probe = json.loads((OUT / "runtime_probe.json").read_text(encoding="utf-8"))
     summary(data, probe)
-    print("RESULT=OK")
+    import gen_coverage      # 8.14: rewrites API_MATRIX.md with the coverage column and writes API_COVERAGE.md
+    gen_coverage.main()

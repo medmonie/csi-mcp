@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.26.0 - 2026-11-29
+
+Roadmap 8.14 and 8.15, and JSON-RPC batches. Tested 29 Nov 07:35-07:42: offline 136 + 1 skipped (also in the
+build), build_package RESULT=OK, run_exe_check ALL=OK (three exes 0.26.0), live_815 RESULT=OK (42 checks).
+- 8.14 tools/gen_coverage.py: which CSI API methods each action uses, by static analysis of the server source
+  (attribute chains resolved from SapModel through the type-library dump, "Collection.Method" strings given to
+  api_call / _try, name_list / count with literal collections, module-level tables, class methods; an action uses
+  what its handler and every server function it refers to use - over-approximates shared helpers, misses names built
+  at run time). Writes docs/API_COVERAGE.md (per action), docs/api/coverage.csv (per method: libraries, used,
+  actions) and the new column "used by MCP E / S / F" of docs/API_MATRIX.md. No COM needed;
+  tools/gen_api_matrix.py runs it after a new type-library dump. First result: 117 actions use 441 of the 2478
+  methods (ETABS 317 of 1338, SAP2000 369 of 2135, SAFE 282 of 1343). tests/test_coverage.py.
+- 8.15 call_api_read (new module server/raw_api.py, hidden import added): read-only raw API. Without `method` it
+  lists an interface's readable methods with their parameters (from the program's type library at run time) and its
+  sub-interfaces; with `method` it calls one Get* / Count* method with the given inputs and answers the return code
+  and the outputs by name (arrays cut at max_items, length given; direct values such as Count as `value`). The path
+  is walked by interface properties only, so no Set / Add / Delete / Run method can be reached; methods writing a
+  file (...File, CSV, XML, Export, Save, Print) are refused. Units per call. Kind read (ChatGPT read tool).
+  Results (SapModel.Results) are not reachable this way - get_results / query_database_table cover them.
+  tests/live_815.py (run_live_815.bat): RESULT=OK in SAP2000, ETABS and SAFE - typed listings with parameter
+  directions (in / inout / out), FrameObj.GetSection(F1) -> PropName W1 named from the type library, Count = 3 as a
+  value, GetNameList cut at 2 with total 3, LoadCases.StaticLinear.GetLoads, a point x 6 m / 6000 mm by units,
+  SetSection / CSV-file / unknown path refused, F1 unchanged.
+- Transport: JSON-RPC batches accepted (MCP 2025-03-26 servers MUST accept them; the server already answers that
+  version when a client asks for it - see 0.25.1). Each member is handled as its own message; the replies go back
+  as one array once every request of the batch is answered; a batch of notifications gets no reply; initialize in
+  a batch, an empty batch or more than 64 members are refused. test_protocol_audit.test_batches.
+
 ## 0.25.1 - 2026-11-29
 
 Third ChatGPT audit (on 0.24.0, report in docs/MCP_AUDIT.md, done in the `CSI MCP - ChatGPT` copy and tested there
