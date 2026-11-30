@@ -3003,3 +3003,30 @@ def test_031_etabs_area_mesh_dry_run(tmp_path, monkeypatch):
     r = call("set_area_mesh", {"software": "ETABS", "area_names": ["A1"], "method": "auto_mesh", "mode": "max_size",
                                "max_size_1": 1.0, "max_size_2": 1.0, "dry_run": True})
     assert "load_type" not in str(r), r
+
+
+def test_v6_shear_wall_code_from_preferences():
+    """ETABS DesignShearWall has no GetCode: the code is read from the preferences table key (V6, 30 Nov)."""
+    import design
+    from types import SimpleNamespace as NS
+
+    def model(keys):
+        tabs = NS(GetAvailableTables=lambda: [len(keys), tuple(keys), tuple(keys), tuple([2] * len(keys)), 0])
+        return NS(DatabaseTables=tabs, DesignShearWall=NS(StartDesign=lambda: 0))
+    sap = model(["Shear Wall Design Preferences - ACI 318-14", "Frame Assignments - Sections"])
+    assert design.read_code(sap, "shear_wall") == "ACI 318-14"
+    assert design.read_code(model(["Shear Wall Design Preferences"]), "shear_wall") is None      # nothing guessed
+    measured = ["Shear Wall Design Preferences - ACI 318-14", "Shear Wall Design Preferences - ACI 530-11 Masonry",
+                "Shear Wall Design Preferences - AISC 360-22 Composite"]          # ETABS 23.2, 30 Nov
+    assert design.read_code(model(measured), "shear_wall") == \
+        "ACI 318-14 / ACI 530-11 Masonry / AISC 360-22 Composite"
+
+
+def test_v6_sap2000_energy_tables_refused():
+    """SAP2000 27.1 opens a blocking box on energy tables (V6, 30 Nov): they are not read through the API."""
+    import pytest
+    from actions import bridge
+    from csi_bridge import CSIValidationError
+    sap = fresh("SAP2000")
+    with pytest.raises(CSIValidationError, match="blocking"):
+        bridge.read_table(sap, "SAP2000", "Element Nonlinear Energy By Group")

@@ -124,7 +124,8 @@ for sw in targets:
             show("self weight through the API instead", "define_load_pattern",
                  {**S, "name": "LL", "type": "live", "self_weight_multiplier": 0.5, "replace": True}, limit=500)
             show("save", "open_or_save_model", {**S, "action": "save"}, limit=300)
-            show("reopen", "open_or_save_model", {**S, "action": "open", "file_path": path}, limit=300)
+            show("reopen", "open_or_save_model", {**S, "action": "open", "file_path": path,
+                                                  "discard_open_model": True}, limit=300)
             rr = show("table after reopening", "edit_database_table", {**S, "table_key": key}, limit=1500)
             names = [r.get(fields[0]) for r in rr.get("rows", [])] if isinstance(rr, dict) else []
             print(f"record: SAP2000 table after reopening holds {names}", flush=True)

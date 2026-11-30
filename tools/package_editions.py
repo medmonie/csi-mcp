@@ -22,16 +22,16 @@ from safety import staged_file  # noqa: E402
 MIN = {"ETABS": "ETABS 18", "SAP2000": "SAP2000 21", "SAFE": "SAFE 20"}
 
 
-# CSI's published values (local only, never in the source zip)
-LOCAL_ONLY = ("expected_v1.py", "expected_v3.py", "expected_v4s.py")
+# CSI's published values: never in the source zip (kept as a guard; the verification on CSI's examples was removed
+# on 30 Nov 2026)
+LOCAL_ONLY = ("expected_v1.py", "expected_v3.py", "expected_v4s.py", "expected_v6.json")
 
 
 def source_archive(dist: Path) -> None:
     patterns = (".gitignore", "README.md", "CHANGELOG.md", "LICENSE.md", "ROADMAP.md", "build_package.bat",
                 "setup_server.bat", "publish_to_github.bat", "package/*.bat", "package/INSTALL.txt",
                 "server/*.py", "server/requirements.txt", "server/programs/*.py", "tools/*.py", "tools/*.bat",
-                "docs/*.md", "docs/api/*.json", "docs/api/methods.csv", "docs/api/coverage.csv", "tests/*.py", "tests/*.bat",
-                "tests/verify/*.py", "tests/verify/*.bat")
+                "docs/*.md", "docs/api/*.json", "docs/api/methods.csv", "docs/api/coverage.csv", "tests/*.py", "tests/*.bat")
     with staged_file(dist / "CsiMcp-source.zip", overwrite=True) as tmp:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as archive:
             for pattern in patterns:

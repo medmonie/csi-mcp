@@ -202,6 +202,16 @@ def user_path(text: str) -> str:
     return os.path.abspath(os.path.expanduser(_PATH_VAR.sub(expand, str(text))))
 
 
+def same_file(a: str | None, b: str | None) -> bool:
+    """Two paths of one file (short and long Windows names, letter case); False when either is missing."""
+    if not a or not b:
+        return False
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
 # --------------------------------------------------------------------------- #
 # Return-code helpers
 # --------------------------------------------------------------------------- #
@@ -525,6 +535,7 @@ class CSIBridge:
         visible: bool = True,
         model_path: str | None = None,
         program_path: str | None = None,
+        discard_open_model: bool = False,
     ) -> Connection:
         """Attach to a running instance (default) or launch a new one.
 
@@ -538,11 +549,11 @@ class CSIBridge:
             )
         spec = self.spec(software)
         existing = self._connections.get(spec.name)
+        launched = False
         if existing and self._probe(existing.api_object):
             conn = existing
         else:
             self._connections.pop(spec.name, None)
-            launched = False
             try:
                 obj, via = self._attach(spec)
             except CSIConnectionError:
@@ -557,7 +568,8 @@ class CSIBridge:
                 api_call("InitializeNewModel", sap.InitializeNewModel, UNIT_PRESETS["kN_m_C"])
                 api_call("File.NewBlank", sap.File.NewBlank)
         if model_path:
-            self.open_model(spec.name, model_path)
+            # a program started here holds nothing of the user's; a running one may hold unsaved work
+            self.open_model(spec.name, model_path, discard_open_model=discard_open_model or launched)
         return conn
 
     def launch_new(self, software: str, *, visible: bool = True, program_path: str | None = None) -> Connection:
@@ -659,7 +671,17 @@ class CSIBridge:
             name = stem + self.spec(software).model_extensions[0]
         return name
 
-    def open_model(self, software: str, file_path: str) -> str:
+    def open_model_label(self, sap: Any, software: str) -> str | None:
+        """The model the program has open (its file, or 'unsaved model with N objects'); None when blank and untitled.
+
+        The CSI API cannot say whether a model has unsaved changes, so any titled or non-empty model counts."""
+        name = self.model_filename(sap, software)
+        if name:
+            return name
+        objects = sum(len(self.try_name_list(sap, [c])[0] or []) for c in ("PointObj", "FrameObj", "AreaObj"))
+        return f"unsaved model with {objects} objects" if objects else None
+
+    def open_model(self, software: str, file_path: str, discard_open_model: bool = False) -> str:
         spec = self.spec(software)
         path = user_path(file_path)
         if not os.path.isfile(path):
@@ -671,13 +693,22 @@ class CSIBridge:
                 hint="Pick the software that matches the model file type.",
             )
         sap = self.connection(software).sap_model
+        if not discard_open_model:
+            # File.OpenFile closes the open model with no question and no save (new_model has the same guard)
+            held = self.open_model_label(sap, spec.name)
+            if held:
+                raise CSIValidationError(
+                    f"{spec.name} has a model open ({held}); opening another one closes it without saving.",
+                    hint="Save it first if its changes are needed (open_or_save_model action 'save'), then pass "
+                         "discard_open_model: true once the user agrees.")
         api_call("File.OpenFile", sap.File.OpenFile, path)
         return path
 
-    def save_model(self, software: str, file_path: str | None = None) -> str:
+    def save_model(self, software: str, file_path: str | None = None, overwrite: bool = False) -> str:
         spec = self.spec(software)
         sap = self.sap_model(software)
-        target = file_path or self.model_filename(sap, spec.name)
+        current = self.model_filename(sap, spec.name)
+        target = file_path or current
         if not target:
             raise CSIValidationError(
                 "The active model has never been saved, so it has no file name.",
@@ -690,6 +721,10 @@ class CSIBridge:
         folder = os.path.dirname(target)
         if folder and not os.path.isdir(folder):
             raise CSIValidationError(f"Folder does not exist: {folder}")
+        if file_path and not overwrite and os.path.isfile(target) and not same_file(target, current):
+            # Save As onto another model: File.Save replaces it (and its result files) with no question
+            raise CSIValidationError(f"{target} exists and is not the open model.",
+                                     hint="Give another file_path, or overwrite: true once the user agrees.")
         api_call("File.Save", sap.File.Save, target)
         return target
 
@@ -893,6 +928,14 @@ class CSIBridge:
         Tries the field-list/group-name variants that differ between products and
         versions. A non-zero code with column headers returned means an empty table.
         """
+        if software == "SAP2000" and "energy" in table_key.lower():
+            # measured 30 Nov (V6, CSI's cable Example 7-001): writing 'Element Nonlinear Energy By Group' made
+            # SAP2000 27.1 open a modal 'Error in recovering Group Energy results' box - the API call then waits
+            # until someone clicks OK, and every later request waits with it
+            raise CSIValidationError(
+                f"'{table_key}' is not read through the API: SAP2000 can open a blocking message box on energy "
+                "tables ('Error in recovering Group Energy results') that stops the program until someone clicks OK.",
+                hint="Show the table in SAP2000 (Display > Show Tables), or export it there.")
         spec = self.spec(software)
         func = sap.DatabaseTables.GetTableForDisplayArray
         attempts: list[str] = []

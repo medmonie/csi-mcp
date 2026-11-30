@@ -21,7 +21,8 @@ from actions import (
     ACTIONS, ALLOW_UNLOCK, DRY_RUN, SNAPSHOT, SOFTWARE, UNITS, ActionFailed, Params, _dry, _refresh_view, _take_snapshot, action,
     bridge,
 )
-from csi_bridge import UNIT_PRESETS, CSIValidationError, Software, UnitPreset, api_call, describe_units
+from csi_bridge import (UNIT_PRESETS, CSIValidationError, Software, UnitPreset, api_call, describe_units,
+                        same_file, user_path)
 from model_read import _names
 from safety import check_input_file
 
@@ -495,6 +496,15 @@ def build_model_from_spec(p: SpecP) -> dict[str, Any]:
         import catalog
         catalog.check_program_options(ACTIONS["new_model"], nm_params, p.software)
         new_model(nm_params)                      # checks file, open model and discard flag before anything runs
+    if save is not None:
+        # checked before anything is built: save_as must not replace another model (the model this build works in,
+        # or the file new_model makes, is fine)
+        target = user_path(save)
+        own = (nm or {}).get("file_path") or bridge.model_filename(sap, p.software)
+        if Path(target).is_file() and not same_file(target, user_path(own) if own else None):
+            raise CSIValidationError(f"save_as: {target} exists and is not this model.",
+                                     hint="Give another save_as, or leave it out and save afterwards with "
+                                          "open_or_save_model (overwrite: true once the user agrees).")
     plan, errors = _plan(spec, p.software, units, p.allow_unlock, sap, use_model=nm is None)
     summary = [{"step": k, "action": n} for k, n, _ in plan]
     steps_by_key: dict[str, int] = {}
@@ -522,7 +532,7 @@ def build_model_from_spec(p: SpecP) -> dict[str, Any]:
     for i, (key, name, prm) in enumerate(plan):
         act = ACTIONS[name]
         try:
-            res = act.run(act.params.model_validate(prm))
+            res = act.execute(act.params.model_validate(prm))
         except Exception as exc:  # noqa: BLE001 - stop, and say exactly where
             raise ActionFailed({**head, "completed": False, "failed_step": {"index": i, "section": key, "action": name,
                                                                  "params": _short(prm),
@@ -546,7 +556,7 @@ def build_model_from_spec(p: SpecP) -> dict[str, Any]:
         done.append({"section": key, "action": name, **_brief(res)})
     saved = None
     if save or nm is not None:
-        saved = bridge.save_model(p.software, save)
+        saved = bridge.save_model(p.software, save, overwrite=True)     # save_as was checked before the build
     _refresh_view(sap)
     return {**head, "completed": True, "steps_done": len(done), "done": done[:80], "truncated": len(done) > 80,
             "counts_before": before, "counts_now": _counts(sap), **({"saved_as": saved} if saved else {}),

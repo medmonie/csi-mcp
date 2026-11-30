@@ -268,7 +268,7 @@ for sw in targets:
                   and dp.get("kept") == [A], (dl, dp))
         # ------------------------------------------------------------------ analysis and hand checks
         path = str(OUT / f"objects_{sw.lower()}{EXT[sw]}")
-        show("save", "open_or_save_model", {**S, "action": "save", "file_path": path}, limit=200)
+        show("save", "open_or_save_model", {**S, "action": "save", "file_path": path, "overwrite": True}, limit=200)
         show("run", "run_analysis", S, limit=400)
         lg = show("analysis log", "get_analysis_log", S, limit=500)
         if isinstance(lg, dict):

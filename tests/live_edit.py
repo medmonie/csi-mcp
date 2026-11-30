@@ -45,7 +45,8 @@ for sw in targets:
         show(f"{sw} list_definitions", "list_definitions", {"software": sw, "max_items": 10})
         os.makedirs(os.path.join(SCRATCH, sw), exist_ok=True)
         path = os.path.join(SCRATCH, sw, f"live_{sw.lower()}{EXT[sw]}")
-        show(f"{sw} save as", "open_or_save_model", {"software": sw, "action": "save", "file_path": path})
+        show(f"{sw} save as", "open_or_save_model", {"software": sw, "action": "save", "file_path": path,
+                                                           "overwrite": True})
         st = show(f"{sw} status after save", "get_model_status", {"software": sw}, limit=400)
         check(f"{sw} model_file after save", isinstance(st, dict) and str(st.get("model_file", "")).lower()
               .endswith(EXT[sw]), st.get("model_file") if isinstance(st, dict) else st)

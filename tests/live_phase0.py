@@ -69,7 +69,8 @@ for sw in targets:
             FAILED.append(f"{sw} reference model")
             continue
         path = str(REF / f"ref_{sw.lower()}{EXT[sw]}")
-        show(f"{sw} save reference", "open_or_save_model", {"software": sw, "action": "save", "file_path": path})
+        show(f"{sw} save reference", "open_or_save_model", {"software": sw, "action": "save",
+                                                                  "file_path": path, "overwrite": True})
         before = com(counts, sw)
         print("counts:", before, flush=True)
         sections = show(f"{sw} list_definitions", "list_definitions", {"software": sw, "max_items": 5}, limit=900)

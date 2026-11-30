@@ -77,6 +77,10 @@ def test_client_wire(program, split):
             assert "tools" in init["capabilities"] and "resources" not in init["capabilities"]
             assert "error" in await send("tools/list", 1)
             await send("notifications/initialized")
+            if not split:
+                proc.stdin.write(b'[{"jsonrpc":"2.0","id":34,"method":"ping"}]\n')
+                await proc.stdin.drain()
+                assert json.loads(await proc.stdout.readline())["error"]["code"] == -32600
             await send("notifications/unknown")
             tools = (await send("tools/list", "list"))["result"]["tools"]
             base = program.lower()
@@ -217,6 +221,12 @@ def test_batches():
             assert by_id["a"]["result"]["tools"][0]["name"] == "sap2000"
             assert by_id["b"]["result"] == {}
             assert by_id[None]["error"]["code"] == -32600 and by_id["c"]["error"]["code"] == -32601
+            # one large reply among many small ones fits the shared frame (a fixed share per member refused it)
+            await send([{"jsonrpc": "2.0", "id": f"p{i}", "method": "ping"} for i in range(40)] +
+                       [{"jsonrpc": "2.0", "id": "big", "method": "tools/call", "params": {
+                           "name": "sap2000", "arguments": {"action": "help", "params": {"topic": "all"}}}}])
+            got = {r["id"]: r for r in await receive()}
+            assert len(got) == 41 and len(got["big"]["result"]["content"][0]["text"]) > 200_000, list(got)
             await send([])
             assert (await receive())["error"]["code"] == -32600
             await send({"jsonrpc": "2.0", "id": 3, "method": "ping"})

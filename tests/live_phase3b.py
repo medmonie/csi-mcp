@@ -217,7 +217,8 @@ for sw in targets:
                   and [i["kind"] for i in e["read_back"]["items"]] == ["combination", "case"], e["read_back"])
         # ---------------------------------------------------------------- analysis and hand checks
         path = str(OUT / f"cantilever_{sw.lower()}{ {'SAP2000': '.sdb', 'ETABS': '.edb', 'SAFE': '.fdb'}[sw] }")
-        show("save", "open_or_save_model", {"software": sw, "action": "save", "file_path": path}, limit=200)
+        show("save", "open_or_save_model", {"software": sw, "action": "save", "file_path": path,
+                                            "overwrite": True}, limit=200)
         show("run", "run_analysis", {"software": sw}, limit=500)
         lg = show("analysis log", "get_analysis_log", {"software": sw}, limit=600)
         if isinstance(lg, dict):

@@ -71,11 +71,30 @@ def _design(sap: Any, kind: str) -> Any:
     return obj
 
 
+def _code_from_preferences(sap: Any, kind: str) -> str | None:
+    """The code(s) named in the kind's preferences table keys ('Shear Wall Design Preferences - <code>'); None when
+    there is none. Reads what the model holds - never picks a code. ETABS 23.2 lists one table per wall type
+    (measured 30 Nov on CSI's ACI 318-14 Wall-001: 'ACI 318-14', 'ACI 530-11 Masonry', 'AISC 360-22 Composite'), and
+    its wall design checks each pier with the code of its type, so all of them are stated."""
+    words = TABLE_WORDS[kind]
+    with contextlib.suppress(CSIError, COMError):
+        keys = [t["key"] for t in bridge.available_tables(sap)
+                if any(w in t["key"].lower() for w in words) and "preference" in t["key"].lower()]
+        codes = sorted({k.rsplit(" - ", 1)[1].strip() for k in keys if " - " in k})
+        if codes:
+            return " / ".join(codes)
+    return None
+
+
 def read_code(sap: Any, kind: str) -> str | None:
     obj = _design(sap, kind)
     if not hasattr(obj, "GetCode"):
-        # slab design has no code call of its own: ETABS / SAFE design slabs with the concrete design code
-        return read_code(sap, "concrete_frame") if kind == "concrete_slab" else None
+        # slab design has no code call of its own: ETABS / SAFE design slabs with the concrete design code.
+        # ETABS DesignShearWall has no GetCode (V6, 30 Nov: all 48 CSI wall examples were refused as "no code"):
+        # the code is read from the shear wall preferences table the model holds.
+        if kind == "concrete_slab":
+            return read_code(sap, "concrete_frame")
+        return _code_from_preferences(sap, kind) if kind == "shear_wall" else None
     try:
         return str(api_call(f"{COLL[kind]}.GetCode", obj.GetCode)[0])
     except (CSIError, COMError, IndexError, TypeError):
@@ -483,8 +502,13 @@ def run_design(p: RunDesignP) -> dict[str, Any]:
         bridge.save_model(p.software)
         api_call("Analyze.RunAnalysis", sap.Analyze.RunAnalysis)
     meth = "StartSlabDesign" if p.kind == "concrete_slab" else "StartDesign"
-    if p.kind == "shear_wall":
-        meth = "StartDesign" if hasattr(obj, "StartDesign") else meth
+    if p.kind == "shear_wall" and not hasattr(obj, meth):
+        # measured 30 Nov (V6, CSI's 48 wall examples): ETABS 23.2 and 23.3.2 DesignShearWall have results, rebar
+        # preferences and SetComboStrength only - no StartDesign; its results come from a design run in ETABS itself
+        raise CSIValidationError(
+            "ETABS has no API call that runs shear wall design (DesignShearWall has no StartDesign).",
+            hint="Run Design > Shear Wall Design > Start Design in ETABS; get_design_results kind shear_wall then "
+                 "reads the pier and spandrel results.")
     if not hasattr(obj, meth):
         raise CSIValidationError(f"{COLL[p.kind]}.{meth} is not in this program's API.")
     import time
@@ -496,8 +520,8 @@ def run_design(p: RunDesignP) -> dict[str, Any]:
             # measured (diag_820): ETABS 23.2 DesignConcreteShell.StartDesign returns 1 on CSI's own verification
             # model (EN 2-2004 Example 001, its design request, after a clean analysis)
             raise CSIValidationError(
-                "ETABS 23.2 refuses concrete shell design through its API (StartDesign returns an error, also on "
-                "CSI's own verification model).", hint="Run Design > Concrete Shell Design in ETABS; "
+                "ETABS (23.2 and 23.3.2) refuses concrete shell design through its API (StartDesign returns an "
+                "error, also on CSI's own verification model).", hint="Run Design > Concrete Shell Design in ETABS; "
                 "get_design_results kind concrete_shell then reads its result tables.") from exc
         if p.kind == "concrete_shell" and p.software == "SAP2000":
             # measured (V5 run, 29 Nov): SAP2000 27.1 StartDesign returns 1 for concrete shell design when the

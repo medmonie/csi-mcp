@@ -56,7 +56,8 @@ for sw in targets:
         if sw == "SAP2000":
             wall, top = com(build_wall, bridge.sap_model(sw))
             path = str(OUT / "hydro_wall.sdb")
-            show("save", "open_or_save_model", {"software": sw, "action": "save", "file_path": path}, limit=200)
+            show("save", "open_or_save_model", {"software": sw, "action": "save", "file_path": path,
+                                                "overwrite": True}, limit=200)
             d = show("mesh dry run", "set_area_mesh", {"software": sw, "area_names": [wall], "n1": 4, "n2": 8,
                                                        "dry_run": True}, limit=600)
             m = show("mesh 4 x 8", "set_area_mesh", {"software": sw, "area_names": [wall], "n1": 4, "n2": 8,
@@ -164,7 +165,8 @@ for sw in targets:
             show("mesh refused", "set_area_mesh", {"software": sw, "area_names": info["areas"][:1]},
                  expect_error=True, limit=400)
             show("save", "open_or_save_model", {"software": sw, "action": "save",
-                                                "file_path": str(OUT / f"ref_{sw.lower()}{'.edb' if sw == 'ETABS' else '.fdb'}")},
+                                                "file_path": str(OUT / f"ref_{sw.lower()}{'.edb' if sw == 'ETABS' else '.fdb'}"),
+                                                "overwrite": True},
                  limit=200)
             show("run", "run_analysis", {"software": sw}, limit=400)
             br = show("base reaction Live", "get_results", {"software": sw, "result_type": "base_reactions",

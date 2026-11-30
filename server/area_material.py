@@ -433,7 +433,8 @@ def set_material_stress_strain(p: StressStrainP) -> dict[str, Any]:
 # --------------------------------------------------------------------------- time-dependent concrete (SAP2000)
 
 TD_REFUSED = {
-    "ETABS": ("ETABS 23.2 has no typed time-dependent material calls (its TimeDep interface has no methods), and its "
+    "ETABS": ("ETABS (23.2 and 23.3.2) has no typed time-dependent material calls (its TimeDep interface has no "
+              "methods), and its "
               "'Material Properties - Time Dependence - CEB-FIP 90' table imports with no error but keeps nothing "
               "(measured 28 Nov 2026)."),
     "SAFE": ("SAFE 23.3 has no typed time-dependent material calls and cannot open its time-dependence tables for "

@@ -20,7 +20,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from actions import _dry, action, bridge
-from csi_bridge import CSIValidationError, as_list
+from csi_bridge import CSIValidationError
 from db_edit import edit_table, read_table
 from model_read import _try
 from modelling import _start_edit
@@ -228,13 +228,16 @@ def read_cracked_case(sap: Any, name: str) -> dict[str, Any]:
 def define_cracked_load_case(p: CrackCaseP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     cases = bridge.name_list(sap, "LoadCases")
-    existed = p.name in cases
+    existing = next((name for name in cases if name.casefold() == p.name.casefold()), None)
+    if existing is not None and existing != p.name:
+        raise CSIValidationError(f"Use the existing case spelling '{existing}' to replace it.")
+    existed = existing is not None
     if existed and not p.replace:
         raise CSIValidationError(f"Load case '{p.name}' exists.", hint="replace: true changes it.")
     if existed and _case_type(sap, p.name) != 2:
         raise CSIValidationError(f"Load case '{p.name}' is not a nonlinear static case.",
                                  hint="Use a new name, or delete that case in the program first.")
-    pats = set(as_list((bridge.try_name_list(sap, ["LoadPatterns"])[0]) or []))
+    pats = set(bridge.name_list(sap, "LoadPatterns"))
     missing = [ld.pattern for ld in p.loads if ld.pattern not in pats]
     if missing:
         raise CSIValidationError(f"Load patterns not defined: {missing}.")
@@ -265,6 +268,8 @@ def define_cracked_load_case(p: CrackCaseP) -> dict[str, Any]:
     bad: dict[str, Any] = {}
     if back.get("term") != p.term:
         bad["term"] = {"given": p.term, "read_back": back.get("term")}
+    if back.get("initial_case") != p.initial_case:
+        bad["initial_case"] = {"given": p.initial_case, "read_back": back.get("initial_case")}
     given = [(ld.pattern, ld.factor) for ld in p.loads]
     got = [(x["pattern"], x["factor"]) for x in back.get("loads", [])]
     if len(given) != len(got) or any(a != c or not _same(b, d) for (a, b), (c, d) in zip(given, got)):

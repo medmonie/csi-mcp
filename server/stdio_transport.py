@@ -51,7 +51,11 @@ def _read_frame(stream: BinaryIO) -> bytes | Oversized | None:
 class _Batch:
     """Replies of one JSON-RPC batch, sent together as one array."""
 
-    def __init__(self) -> None:
+    RESERVE = 512     # bytes kept for each reply still to come, enough for an error envelope with a 128-character id
+
+    def __init__(self, size: int) -> None:
+        self.left = size              # members that may still add a reply
+        self.used = 2                 # the brackets
         self.waiting: set = set()
         self.replies: list = []
         self.complete = False
@@ -75,6 +79,7 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
     outgoing, sink = anyio.create_memory_object_stream(0)
     methods = {model.model_fields["method"].default for model in server.request_handlers} | {"initialize"}
     state = "new"
+    protocol_version = None
     init_id = None
     pending = set()
     lock = anyio.Lock()
@@ -92,13 +97,27 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
         if batch is None:
             await write(reply if isinstance(reply, bytes) else json.dumps(reply).encode())
             return
-        batch.replies.append(json.loads(reply) if isinstance(reply, bytes) else reply)
+        data = reply if isinstance(reply, bytes) else json.dumps(reply).encode()
+        # the replies of a batch share one frame of MAX_RESPONSE: a reply is kept while it leaves room for an error
+        # envelope from every member still to answer (a fixed share per member would refuse one large table in a
+        # batch of small replies)
+        batch.left = max(0, batch.left - 1)
+        if batch.used + len(data) + 1 + batch.left * batch.RESERVE > MAX_RESPONSE:
+            message = json.loads(data)
+            data = json.dumps({"jsonrpc": "2.0", "id": message.get("id"), "error": {
+                "code": -32603, "message": "Batch response limit exceeded. Inspect edits before retrying."}}).encode()
+        batch.used += len(data) + 1
+        batch.replies.append(data)
         await flush(batch)
 
     async def flush(batch: "_Batch") -> None:
         if batch.complete and not batch.waiting and batch.replies and not batch.sent:
             batch.sent = True
-            await write(json.dumps(batch.replies).encode())
+            data = b"[" + b",".join(batch.replies) + b"]"
+            if len(data) > MAX_RESPONSE:
+                await error(None, -32603, "Batch response exceeds delivery limit. Inspect edits before retrying.")
+            else:
+                await write(data)
 
     async def error(rid, code, message, batch: "_Batch | None" = None):
         await deliver(batch, {"jsonrpc": "2.0", "id": rid, "error": {"code": code, "message": message}})
@@ -123,7 +142,7 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
         if not notification and method not in methods:
             await error(rid, -32601, "Method not found", batch)
             return
-        if batch is not None and method == "initialize":
+        if batch is not None and method == "initialize" and not notification:
             # MCP 2025-03-26: the initialize request MUST NOT be part of a JSON-RPC batch
             await error(rid, -32600, "initialize cannot be sent in a batch", batch)
             return
@@ -198,17 +217,20 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
                     continue
                 # JSON-RPC batch (MCP 2025-03-26 servers MUST accept them): each member is handled as its own
                 # message; the replies go back as one array once every request of the batch is answered.
+                if protocol_version is not None and protocol_version != "2025-03-26":
+                    await error(None, -32600, "This MCP revision does not support batches")
+                    continue
                 if not msg or len(msg) > MAX_BATCH:
                     await error(None, -32600, "Invalid request" if not msg else f"Batch over {MAX_BATCH} messages")
                     continue
-                batch = _Batch()
+                batch = _Batch(len(msg))
                 for member in msg:
                     await handle(member, batch)
                 batch.complete = True
                 await flush(batch)
 
     async def output():
-        nonlocal state, init_id
+        nonlocal state, init_id, protocol_version
         async with sink:
             async for message in sink:
                 response = message.message.root
@@ -219,6 +241,8 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
                     if batch is not None:
                         batch.waiting.discard(response.id)
                     if state == "initializing" and response.id == init_id:
+                        if isinstance(response, types.JSONRPCResponse):
+                            protocol_version = response.result.get("protocolVersion")
                         state = "negotiated" if isinstance(response, types.JSONRPCResponse) else "new"
                 data = response.model_dump_json(by_alias=True, exclude_none=True).encode()
                 if len(data) > MAX_RESPONSE and isinstance(response, types.JSONRPCResponse):

@@ -138,7 +138,8 @@ for sw in targets:
             check("THX read back: 80 steps of Td/40, MODAL6", b.get("steps") == 80
                   and abs(b.get("step_size", 0) - td / 40) < 1e-9 and b.get("modal_case") == "MODAL6", b)
         # ------------------------------------------------------------------ analysis and hand checks
-        show("save", "open_or_save_model", {**S, "action": "save", "file_path": str(OUT / f"sdof{EXT[sw]}")},
+        show("save", "open_or_save_model", {**S, "action": "save", "file_path": str(OUT / f"sdof{EXT[sw]}"),
+                                            "overwrite": True},
              limit=200)
         show("run", "run_analysis", S, limit=400)
         lg = show("log", "get_analysis_log", S, limit=400)

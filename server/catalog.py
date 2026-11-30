@@ -12,7 +12,7 @@ import edition
 import programs
 from actions import ACTIONS, Action
 
-SERVER_VERSION = "0.31.0"
+SERVER_VERSION = "0.32.0"
 
 UNITS_NOTE = (
     "UNITS: every action that reads or writes numbers takes params.units (default kN_m_C = kN, m, C; also Ton_m_C, "

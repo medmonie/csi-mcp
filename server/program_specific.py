@@ -944,7 +944,7 @@ def create_links(p: LinksP) -> dict[str, Any]:
     if p.software == "ETABS" and any(lk.point2 is None for lk in p.links):
         # measured (0.25.0, 0.27.0 live_followups): ETABS 23.2 refuses a one-joint link through LinkObj.AddByPoint
         # and LinkObj.AddByCoord (return code 1)
-        raise CSIValidationError("ETABS 23.2 refuses one-joint (grounded) links through its API.",
+        raise CSIValidationError("ETABS (23.2 and 23.3.2) refuses one-joint (grounded) links through its API.",
                                  hint="Use a two-joint link to a fully restrained point at the same place (the "
                                       "same behaviour), or draw the grounded link in ETABS.")
     plan = {"property": p.property, "links": len(p.links)}

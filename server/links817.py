@@ -228,8 +228,8 @@ def define_nonlinear_link_property(p: NLLinkP) -> dict[str, Any]:
     if p.software[0] not in progs:
         raise CSIValidationError(f"{p.type} is a SAP2000 link type; {p.software}'s API does not have it.")
     sap = bridge.sap_model(p.software)
-    have = bridge.try_name_list(sap, ["PropLink"])[0] or []
-    if p.name in have and not p.replace:
+    have = bridge.name_list(sap, "PropLink")
+    if p.name.casefold() in {name.casefold() for name in have} and not p.replace:
         raise CSIValidationError(f"Link property '{p.name}' exists.", hint="replace: true changes it.")
     plan = {k: v for k, v in p.model_dump(exclude_defaults=True).items()
             if k not in ("software", "dry_run", "snapshot", "allow_unlock")}
@@ -351,7 +351,7 @@ def read_link_options(sap: Any, name: str) -> dict[str, Any]:
         "edit", LinkOptP, programs="ES")
 def set_link_property_options(p: LinkOptP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
-    have = bridge.try_name_list(sap, ["PropLink"])[0] or []
+    have = bridge.name_list(sap, "PropLink")
     if p.name not in have:
         raise CSIValidationError(f"Link property '{p.name}' is not defined.", hint=f"Defined: {have[:30]}")
     plan = {k: v for k, v in p.model_dump(exclude_none=True).items()

@@ -77,7 +77,8 @@ for sw in targets:
             FAILED.append(f"{sw} reference model")
             continue
         path = str(OUT / "models" / f"ref_{sw.lower()}{EXT[sw]}")
-        show(f"{sw} save", "open_or_save_model", {"software": sw, "action": "save", "file_path": path}, limit=300)
+        show(f"{sw} save", "open_or_save_model", {"software": sw, "action": "save", "file_path": path,
+                                                       "overwrite": True}, limit=300)
         live_area = area_total(sw, info["areas"])
         run = show(f"{sw} run_analysis", "run_analysis", {"software": sw}, limit=800)
         if not isinstance(run, dict):

@@ -36,6 +36,7 @@ from csi_bridge import (
     api_call,
     as_list,
     describe_units,
+    same_file,
     user_path,
 )
 import programs
@@ -94,6 +95,10 @@ class HelpP(Params):
         "an action name for its full parameter list; omitted = the list of actions; 'all' = everything (very large)"))
 
 
+DISCARD = Field(default=False, description=(
+    "open: the program closes the model it has open WITHOUT saving; needed when one is open - ask the user first"))
+
+
 class SoftwareP(Params):
     software: Software = SOFTWARE
 
@@ -103,6 +108,7 @@ class ConnectP(Params):
     launch: bool = Field(default=False, description="start the program when it is not running")
     visible: bool = Field(default=True, description="show the window of a program started here")
     model_path: str | None = Field(default=None, description="full path of an .edb / .sdb / .fdb to open after connecting")
+    discard_open_model: bool = DISCARD
     program_path: str | None = Field(default=None, description="full path of the program .exe, to start one specific version")
     dry_run: bool = DRY_RUN
 
@@ -111,6 +117,9 @@ class OpenSaveP(Params):
     software: Software = SOFTWARE
     action: Literal["open", "save"] = Field(description="open | save")
     file_path: str | None = Field(default=None, description="needed for open; for save: omit = save in place, give = Save As")
+    discard_open_model: bool = DISCARD
+    overwrite: bool = Field(default=False, description=(
+        "save: replace another existing model file at file_path (with its result files) - ask the user first"))
     dry_run: bool = DRY_RUN
 
 
@@ -268,6 +277,16 @@ class Action:
     # parameters that only some programs use: {field: "EF"}; hidden from other editions, refused there when set
     fields: dict[str, str] = field(default_factory=dict)
 
+    def execute(self, params: Params) -> Any:
+        """Run the action. An edit whose read-back differs from what was asked is a tool error, not a success with
+        the difference somewhere in the receipt: the edit DID run, so the receipt is kept and says so."""
+        result = self.run(params)
+        if self.kind == "edit" and isinstance(result, dict) and result.get("not_kept_as_given"):
+            raise ActionFailed({**result, "applied": True, "error_type": "NotKeptAsGiven", "message": result.get(
+                "message") or "The edit ran, but the program kept different values than given (not_kept_as_given).",
+                "hint": "Do not repeat the call as it is: compare read_back / the model with what was asked first."})
+        return result
+
 
 ACTIONS: dict[str, Action] = {}
 
@@ -342,9 +361,10 @@ def connect(p: ConnectP) -> dict[str, Any]:
         except CSIConnectionError:
             return _dry({"action": "start the program" if p.launch else "fail: not running and launch is false",
                          "open_model": p.model_path}, running=False)
-        return _dry({"action": "use the running program", "open_model": p.model_path}, running=running)
+        return _dry({"action": "use the running program", "open_model": p.model_path}, running=running,
+                    **_closes(p.software, p.model_path))
     bridge.connect(p.software, launch_if_not_running=p.launch, visible=p.visible, model_path=p.model_path,
-                   program_path=p.program_path)
+                   program_path=p.program_path, discard_open_model=p.discard_open_model)
     return get_model_status(SoftwareP(software=p.software))
 
 
@@ -450,14 +470,28 @@ def open_or_save_model(p: OpenSaveP) -> dict[str, Any]:
             path = user_path(p.file_path or "")
             problems = ([] if os.path.isfile(path) else ["file not found"]) + \
                        ([] if os.path.splitext(path)[1].lower() in ext else [f"{p.software} opens {', '.join(ext)}"])
-            return _dry({"open": path, "current_model_closed": True}, problems=problems)
-        target = p.file_path or bridge.model_filename(bridge.sap_model(p.software), p.software)
-        return _dry({"save_to": target or None, "overwrites_existing_file": bool(target and os.path.isfile(target))},
+            return _dry({"open": path, "current_model_closed": True, **_closes(p.software, path)}, problems=problems)
+        current = bridge.model_filename(bridge.sap_model(p.software), p.software)
+        target = user_path(p.file_path) if p.file_path else current
+        other = bool(p.file_path and os.path.isfile(target) and not same_file(target, current))
+        return _dry({"save_to": target or None, "overwrites_existing_file": bool(target and os.path.isfile(target)),
+                     **({"needs": "overwrite: true (another model file is at file_path)"} if other else {})},
                     problems=[] if target else ["the model has never been saved: give file_path"])
     if p.action == "open":
-        path = bridge.open_model(p.software, p.file_path)
+        path = bridge.open_model(p.software, p.file_path, discard_open_model=p.discard_open_model)
         return {"opened": path, "status": _status_core(p.software)}
-    return {"saved": bridge.save_model(p.software, p.file_path)}
+    return {"saved": bridge.save_model(p.software, p.file_path, overwrite=p.overwrite)}
+
+
+def _closes(software: str, model_path: str | None) -> dict[str, Any]:
+    """Dry run of an open: what the program has open now and would close without saving."""
+    if not model_path:
+        return {}
+    try:
+        held = bridge.open_model_label(bridge.sap_model(software), software)
+    except CSIError:
+        return {}
+    return {"closes_without_saving": held, "needs": "discard_open_model: true"} if held else {}
 
 
 @action("set_units", "Change the program's present (display) units and confirm. The other actions set their own "
@@ -786,6 +820,8 @@ def _log_summary(model_path: str | None) -> dict[str, Any] | None:
             log = Path(model_path).with_suffix(".log")
         if not log.is_file():
             return None
+        if log.stat().st_size > 16 << 20:      # a diagnostic extra: do not load a huge log into memory
+            return {"note": f"{log.name} is over 16 MiB and was not read; get_analysis_log reads it."}
         info = parse_log(log.read_text(encoding="utf-8", errors="replace"), max_lines=5)
     except Exception:  # noqa: BLE001 - the log is a diagnostic extra, never a reason to fail the run
         return None

@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.32.0 - 2026-11-30
+
+Audit release. Behaviour changes: opening a model while one is open needs `discard_open_model: true`; Save As onto
+another existing model needs `overwrite: true`; an edit the program did not keep as given is a tool error.
+
+- Fourth ChatGPT audit (30 Nov, of this unreleased tree; its record: docs/AUDIT_CHANGE_RECORD_2026-11-30.md) merged,
+  and a second Claude audit of the whole server:
+  - An edit whose read-back differs from what was asked is now a tool error (`error_type` NotKeptAsGiven,
+    `applied: true`, the receipt kept) instead of a success with `not_kept_as_given` inside it; build_model_from_spec
+    stops at such a step (Action.execute, used by dispatch and the spec build).
+  - open_or_save_model / connect: opening a model while the program has one open needs `discard_open_model: true`
+    (File.OpenFile closes the open model without saving and without a question; new_model already asked for this).
+    Save As onto another existing model file needs `overwrite: true` (File.Save replaced it silently); saving in
+    place and to a new file are unchanged. build_model_from_spec checks `save_as` before it builds.
+  - call_api_read no longer reaches GetTableForDisplay* / GetTableForEditing* (they went round the table actions'
+    checks, e.g. the SAP2000 energy-table guard); empty path segments refused; arrays cut before conversion.
+  - define_nonlinear_link_property / set_link_property_options and define_cracked_load_case: a failed name-list
+    read is an error, not an empty model; names compared without letter case; the cracked case's initial case is
+    compared in the read-back.
+  - JSON-RPC batches only when 2025-03-26 was negotiated (later revisions removed them); the replies of a batch
+    share one 8 MiB frame (a reply is kept while room is left for every member still to answer).
+  - Busy watchdog: the time limit counts from when the program started on a call, not from when the call was queued
+    behind another one; the note on an earlier cancelled call is no longer lost when the next call is answered Busy.
+  - run_analysis does not read a solver log over 16 MiB for its summary.
+  - tests/run_regression.py: a missing suite, a non-zero exit code, a log that was not rewritten or a last RESULT=
+    line other than RESULT=OK fail the run; it stops after a timeout. tools/cleanup_test_scratch.py no longer stops
+    processes (a recorded PID can belong to the engineer's own CSI session by now); it refuses to delete while one
+    may be running, checks every target is inside tests\results, and reports what it could not delete.
+  - Live tests that save over their own scratch file or reopen a model pass the new flags.
+
+- ETABS shear wall design: ETABS 23.2 and 23.3.2 have no DesignShearWall.GetCode / StartDesign (measured on CSI's
+  wall examples and the 23.3.2 type library). The code is now read from the 'Shear Wall Design Preferences - <code>'
+  tables (one per wall type: concrete, masonry, composite) instead of refusing with "No design code is set";
+  run_design kind shear_wall refuses with the way to run it in ETABS (Design > Shear Wall Design > Start Design),
+  after which get_design_results reads the results.
+- SAP2000 energy tables are no longer read through the API: SAP2000 27.1 opens a blocking 'Error in recovering Group
+  Energy results' box on 'Element Nonlinear Energy By Group' (CSI cable example 7-001) and the call waits for a click.
+- ETABS 23.3.2 checked (tests/run_diag_etabs_2332.bat): only cCombo.AddDesignDefaultCombos_1 and the KDS 14 20 00:2022
+  concrete preference interface are new; concrete shell design, grounded links and uniform-to-frame loads are still
+  refused - the messages name both versions.
+- V6 (29-30 Nov): all 591 remaining CSI examples run through the MCP; published values matched in the right design /
+  summary column for ETABS 246, SAP2000 249, SAFE 204 values (results in the project notes). Afterwards the CSI
+  Solved Examples and every test built on them (V1-V6 verification, live_820, live_crack, live_diagrams) were removed
+  at the user's request; tests/run_regression.bat runs the remaining live tests in turn.
+- tools/cleanup_test_scratch.py (tests/run_cleanup_tests.bat, dry run run_cleanup_tests_check.bat): removes test
+  scratch in tests\results.
+
 ## 0.31.0 - 2026-11-29
 
 Cracked slab analysis (ETABS / SAFE), roadmap 8.16 batch 3 (SAP2000 analysis examples) and SAP2000 frame design

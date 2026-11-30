@@ -74,8 +74,9 @@ atexit.register(lambda: executor.shutdown(bridge.release_all))
 class Call:
     """A CSI call waiting for, or running on, the COM thread."""
     action: str
-    started: float
+    started: float                    # queued at
     future: Future
+    running_since: float | None = None   # set on the COM thread when CSI starts on it
 
 
 CALLS: dict[Any, Call] = {}       # MCP request id -> its call (event-loop thread only)
@@ -109,18 +110,20 @@ def _limit(action: str) -> float:
         return default
 
 
-def _stuck_call() -> CallToolResult | None:
-    """Busy when the call CSI is working on has run past its limit: a dialog in the program usually holds the COM
-    thread, and a new call would otherwise wait behind it with no answer (audit M3)."""
+def _stuck_call() -> dict[str, Any] | None:
+    """Busy payload when the call CSI is working on has run past its limit: a dialog in the program usually holds
+    the COM thread, and a new call would otherwise wait behind it with no answer (audit M3). The limit counts from
+    when CSI started on the call, not from when it was queued behind another one."""
     now = time.time()
     for call in list(CALLS.values()):
-        if call.future.running() and now - call.started > _limit(call.action):
-            seconds = round(now - call.started)
-            return _error({"error_type": "Busy", "message": (
+        since = call.running_since
+        if call.future.running() and since is not None and now - since > _limit(call.action):
+            seconds = round(now - since)
+            return {"error_type": "Busy", "message": (
                 f"The program has been working on '{call.action}' for {seconds} s, longer than expected. "
                 "This call did not start."),
                 "hint": "If the program shows a dialog or message box, close it; the waiting call then finishes. "
-                        "Otherwise wait and try again."})
+                        "Otherwise wait and try again."}
     return None
 
 
@@ -129,7 +132,7 @@ def _earlier_call() -> tuple[CallToolResult | None, dict[str, Any] | None]:
     if not ABANDONED:
         return None, None
     call = ABANDONED[0]
-    seconds = round(time.time() - call.started)
+    seconds = round(time.time() - (call.running_since or call.started))
     if not call.future.done():
         return _error({"error_type": "Busy", "message": (
             f"The earlier '{call.action}' call (started {seconds} s ago) was cancelled or timed out on the client, "
@@ -211,7 +214,7 @@ def dispatch(action: str, params: dict[str, Any] | None, allow_read: bool = True
     lock = f"model-access-{(software or edition.server_name()).upper()}"
     with exclusive(lock), bridge.action_scope(act.kind == "edit" and name != "connect"):
         try:
-            result = act.run(validated)
+            result = act.execute(validated)
         except Exception as exc:
             if logged:
                 _log_edit(name, validated, ok=False, outcome=getattr(exc, "payload", None) or str(exc))
@@ -267,10 +270,13 @@ async def run_action(ctx: Context | None, action: str, params: dict[str, Any] | 
     busy, earlier = (None, None) if is_help else _earlier_call()
     if busy is not None:
         return busy
-    if not is_help:
-        stuck = _stuck_call()
-        if stuck is not None:
-            return stuck
+
+    def noted(payload: dict[str, Any]) -> dict[str, Any]:
+        return {**payload, "earlier_cancelled_call": earlier} if earlier else payload
+
+    stuck = None if is_help else _stuck_call()
+    if stuck is not None:
+        return _error(noted(stuck))      # the note on an earlier cancelled call is given once: do not lose it here
 
     result: Any = None
     error: BaseException | None = None
@@ -286,9 +292,6 @@ async def run_action(ctx: Context | None, action: str, params: dict[str, Any] | 
             error = exc
         finally:
             tg.cancel_scope.cancel()
-
-    def noted(payload: dict[str, Any]) -> dict[str, Any]:
-        return {**payload, "earlier_cancelled_call": earlier} if earlier else payload
 
     if error is None:
         return noted(result) if isinstance(result, dict) else result
@@ -310,9 +313,14 @@ async def run_action(ctx: Context | None, action: str, params: dict[str, Any] | 
 async def _on_com_thread(ctx: Context | None, action: str, params: dict[str, Any] | None,
                          allow_read: bool, allow_edit: bool) -> Any:
     """Queue the action for the COM thread under its MCP request id, so may_cancel can find it."""
-    future = executor.submit(dispatch, action, params, allow_read, allow_edit)
+    def work() -> Any:
+        call.running_since = time.time()
+        return dispatch(action, params, allow_read, allow_edit)
+
+    call = Call(action, time.time(), Future())
+    call.future = future = executor.submit(work)
     key = ctx.request_context.request_id if ctx is not None else object()
-    CALLS[key] = Call(action, time.time(), future)
+    CALLS[key] = call
     try:
         return await asyncio.wrap_future(future)
     except asyncio.CancelledError:

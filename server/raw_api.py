@@ -46,8 +46,8 @@ class ApiReadP(Params):
 
 def _interface(sap: Any, path: str) -> tuple[Any, str]:
     obj, walked = sap, "SapModel"
-    for part in [x for x in path.split(".") if x] if path else []:
-        if not PATH_PART.match(part):
+    for part in path.split(".") if path else []:
+        if not PATH_PART.fullmatch(part):
             raise CSIValidationError(f"'{part}' is not an interface name.", hint="Letters, digits, underscores.")
         try:
             child = getattr(obj, part)
@@ -74,12 +74,13 @@ def _specs(obj: Any) -> dict[str, list[dict[str, str]]]:
 
 
 def _readable(name: str) -> bool:
-    return bool(READ_NAME.match(name)) and (name in FILE_OK or not WRITES_FILE.search(name))
+    return (bool(READ_NAME.fullmatch(name)) and (name in FILE_OK or not WRITES_FILE.search(name))
+            and not name.casefold().startswith(("gettablefordisplay", "gettableforediting")))
 
 
 def _plain(value: Any, n: int) -> Any:
     if isinstance(value, (list, tuple)):
-        items = [_plain(v, n) for v in list(value)[:n]]
+        items = [_plain(v, n) for v in value[:n]]
         return items if len(value) <= n else {"total": len(value), "first": items}
     if isinstance(value, float):
         return value if math.isfinite(value) else None
@@ -92,7 +93,7 @@ def _plain(value: Any, n: int) -> Any:
         "action covers, or (without `method`) the list of an interface's readable methods with their parameters and "
         "sub-interfaces. Set / Add / Delete / Run and file-writing methods cannot be reached; nothing in the model "
         "changes. Answers the return code (0 = success) and the outputs by name; arrays longer than max_items are cut "
-        "and their length given. Prefer the typed actions: this is the fallback.", "Model", "read", ApiReadP)
+        "and their length given. Use the typed table actions for table data.", "Model", "read", ApiReadP)
 def call_api_read(p: ApiReadP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     obj, walked = _interface(sap, p.path)
@@ -117,6 +118,8 @@ def call_api_read(p: ApiReadP) -> dict[str, Any]:
                 "how": "call again with `method` (and `args` = the 'in' / 'inout' inputs in order, usually the "
                        "name first); 'out' parameters come back in the answer"}
     if not _readable(p.method):
+        if p.method.casefold().startswith(("gettablefordisplay", "gettableforediting")):
+            raise CSIValidationError("Use query_database_table for display tables or edit_database_table for editable tables.")
         raise CSIValidationError(f"'{p.method}' is not a read method.",
                                  hint="Only Get* / Count* methods that write no file; use the typed actions to edit.")
     func = getattr(obj, p.method, None)
