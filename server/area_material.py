@@ -27,8 +27,8 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import Params, _dry, _refresh_view, action, bridge
-from csi_bridge import CSIValidationError, api_call, as_list, describe_units
-from model_read import _try
+from csi_bridge import CSIReadBackError, CSIValidationError, api_call, as_list, describe_units
+from model_read import _inv, _try
 from modelling import _start_edit
 from objects import _EditP
 
@@ -47,13 +47,6 @@ TOL = 1e-9
 
 def _f(v: Any) -> float:
     return float(f"{float(v):.10g}")
-
-
-def _inv(d: dict[str, int], v: Any) -> Any:
-    try:
-        return {b: a for a, b in d.items()}.get(int(v), v)
-    except (TypeError, ValueError):
-        return v
 
 
 def _close(a: float, b: float) -> bool:
@@ -153,7 +146,7 @@ def define_layered_shell(p: LayeredShellP) -> dict[str, Any]:
         _refresh_view(sap)
         back = read_shell_layers(sap, p.name)
     if not back or len(back) != len(L):
-        raise CSIValidationError(f"The program did not keep the layers of '{p.name}'.", hint=f"Read back: {back}")
+        raise CSIReadBackError(f"The program did not keep the layers of '{p.name}'.", hint=f"Read back: {back}")
     diff = []
     for x, b in zip(L, back):
         for k, v in x.model_dump().items():
@@ -251,7 +244,7 @@ def define_deck_section(p: DeckP) -> dict[str, Any]:
         _refresh_view(sap)
         back = read_deck(sap, p.name)
     if not back:
-        raise CSIValidationError(f"The program did not keep the deck '{p.name}'.")
+        raise CSIReadBackError(f"The program did not keep the deck '{p.name}'.")
     diff = {k: [v, back.get(k)] for k, v in given.items()
             if not (_close(back.get(k, 0), v) if isinstance(v, float) else str(back.get(k)) == str(v))}
     if back.get("deck_type") != p.deck_type:
@@ -516,7 +509,7 @@ def set_material_time_dependence(p: TimeDepP) -> dict[str, Any]:
             api_call("TimeDep.SetConcreteScaleFactors", td.SetConcreteScaleFactors, p.material, *p.scale_factors)
         back = read_time_dependence(sap, p.material)
     if not back:
-        raise CSIValidationError(f"The program did not keep the time-dependent properties of '{p.material}'.")
+        raise CSIReadBackError(f"The program did not keep the time-dependent properties of '{p.material}'.")
     diff = {k: [v, back.get(k)] for k, v in given.items()
             if not (_close(back.get(k), v) if isinstance(v, float) else back.get(k) == v)}
     if p.scale_factors:

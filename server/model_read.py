@@ -56,6 +56,14 @@ def _names(sap: Any, collection: str) -> list[str]:
     return bridge.name_list(sap, collection)
 
 
+def _inv(d: dict[str, int], v: Any) -> Any:
+    """The name of a CSI code in a {name: code} table (the value itself when it is not in the table)."""
+    try:
+        return {b: a for a, b in d.items()}.get(int(v), v)
+    except (TypeError, ValueError):
+        return v
+
+
 def _r(v: Any, nd: int = 6) -> Any:
     """Rounded to nd decimals; small magnitudes (unit weights, coefficients) keep 7 significant digits."""
     if not isinstance(v, (int, float)):
@@ -70,7 +78,7 @@ def _out(df, items_key: str, max_rows: int, stem: str) -> dict[str, Any]:
     """Records (first max_rows) + export of the whole list when cut."""
     path = None
     if len(df) > max_rows:
-        path = str(safety.export_frame(df, stem, "csv"))
+        path = str(safety.export_frame(df, stem, "csv", auto=True))
     return {"count": int(len(df)), items_key: records(df, max_rows), "truncated": len(df) > max_rows,
             "export_path": path}
 
@@ -558,7 +566,8 @@ def read_assignments(sap: Any, sw: str, kind: str, names: list[str] | None, load
     _PATTERN_CACHE.clear()
     all_names = _names(sap, coll)
     if names:
-        missing = [n for n in names if n not in set(all_names)]
+        have = set(all_names)
+        missing = [n for n in names if n not in have]
         if missing:
             raise CSIValidationError(f"Not {kind} in the model: {missing[:20]}.")
         all_names = names
@@ -581,10 +590,10 @@ def get_object_assignments(p: AssignP) -> dict[str, Any]:
                                 p.max_objects)
     path = None
     if len(rows) > p.max_rows:
-        folder = safety.output_root() / "exports"
-        folder.mkdir(parents=True, exist_ok=True)
-        path = folder / f"{p.software}_{p.object_type}_assignments_{safety.stamp()}.json"
-        path.write_text(json.dumps(rows, indent=1, default=str), encoding="utf-8")
+        path = safety.output_target(None, ".json", False, "exports", f"{p.software}_{p.object_type}_assignments_auto")
+        safety.prune_exports(path.parent)
+        with safety.staged_file(path) as tmp:
+            tmp.write_text(json.dumps(rows, indent=1, default=str), encoding="utf-8")
     with_any = [r for r in rows if len(r) > (2 if p.object_type != "points" else 1)]
     return {"software": p.software, "object_type": p.object_type, "units": describe_units(p.units),
             "objects_read": len(rows), "objects_with_assignments": len(with_any),

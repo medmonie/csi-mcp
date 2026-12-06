@@ -1647,6 +1647,21 @@ class _Combos(_Names):
         self.items[name].append((kind, cname, sf))
         return [kind, 0]
 
+    def _defaults(self, prefixes):
+        for pre in prefixes:
+            if f"{pre}1" not in self.names:
+                self.Add(f"{pre}1", 0)
+                self.items[f"{pre}1"] = [(0, "Dead", 1.4)]
+        return 0
+
+    def AddDesignDefaultCombos(self, steel, concrete, aluminum, cold_formed):
+        return self._defaults([p for p, on in zip(("DStlS", "DConS", "DAlS", "DCFS"),
+                                                  (steel, concrete, aluminum, cold_formed), strict=True) if on])
+
+    def AddDesignDefaultCombos_1(self, steel, concrete, aluminum, cold_formed, comp_beam, comp_column):
+        self.AddDesignDefaultCombos(steel, concrete, aluminum, cold_formed)
+        return self._defaults([p for p, on in (("DCmpS", comp_beam), ("DCmpCS", comp_column)) if on])
+
 
 class _SourceMass(_Names):
     def __init__(self):

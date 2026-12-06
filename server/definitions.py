@@ -17,7 +17,7 @@ from pydantic import Field, model_validator
 from actions import (
     ActionFailed, ALLOW_UNLOCK, DRY_RUN, SNAPSHOT, SOFTWARE, UNITS, Params, _dry, _refresh_view, action, bridge,
 )
-from csi_bridge import LOAD_PATTERN_TYPES, COMError, CSIError, CSIValidationError, Software, UnitPreset, api_call, as_list, \
+from csi_bridge import LOAD_PATTERN_TYPES, COMError, CSIError, CSIReadBackError, CSIValidationError, Software, UnitPreset, api_call, as_list, \
     describe_units
 from model_read import (
     COMBO_TYPES, _try, read_area_sections, read_combos, read_frame_sections, read_load_cases, read_load_patterns,
@@ -43,6 +43,16 @@ class _DefP(Params):
     name: str = NAME
     replace: bool = REPLACE
     units: UnitPreset = UNITS
+    allow_unlock: bool = ALLOW_UNLOCK
+    dry_run: bool = DRY_RUN
+    snapshot: bool = SNAPSHOT
+
+
+class _DefNoUnitsP(Params):
+    """Definitions without length, force or temperature values (no `units`; audit L2)."""
+    software: Software = SOFTWARE
+    name: str = NAME
+    replace: bool = REPLACE
     allow_unlock: bool = ALLOW_UNLOCK
     dry_run: bool = DRY_RUN
     snapshot: bool = SNAPSHOT
@@ -454,7 +464,7 @@ def define_spring_property(p: SpringP) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- load patterns
 
-class PatternDefP(_DefP):
+class PatternDefP(_DefNoUnitsP):
     type: Literal[tuple(v.lower() for v in LOAD_PATTERN_TYPES.values())] = Field(  # type: ignore[valid-type]
         description=" | ".join(v.lower() for v in LOAD_PATTERN_TYPES.values()))
     self_weight_multiplier: float = Field(default=0.0, ge=0, description=(
@@ -765,7 +775,7 @@ def define_load_case(p: LoadCaseP) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- functions
 
-class FunctionP(_DefP):
+class FunctionP(_DefNoUnitsP):
     kind: Literal["response_spectrum", "time_history", "steady_state", "power_spectral_density"] = Field(
         description="response_spectrum | time_history | steady_state | power_spectral_density")
     points: list[list[float]] = Field(min_length=2, max_length=100000, description=(
@@ -838,8 +848,8 @@ def define_function(p: FunctionP) -> dict[str, Any]:
         extra["table_edit"] = edit_table(sap, key, rows, drop=lambda r: r.get("Name") == p.name)
     back = read_function(sap, p.name)
     if back is None or len(back["points"]) != len(p.points):
-        raise CSIValidationError(f"Function '{p.name}' read back with {len(back['points']) if back else 0} points, "
-                                 f"not {len(p.points)}.", hint="Check the values; nothing else was changed.")
+        raise CSIReadBackError(f"Function '{p.name}' read back with {len(back['points']) if back else 0} points, "
+                               f"not {len(p.points)}.", hint="Check the values; nothing else was changed.")
     return _finish(p, plan, back, was_locked, snap, **extra)
 
 
@@ -852,7 +862,7 @@ class ComboItem(Params):
         "auto (default: found among the cases or the combinations) | case | combination"))
 
 
-class ComboP(_DefP):
+class ComboP(_DefNoUnitsP):
     type: Literal["linear_add", "envelope", "absolute_add", "srss", "range_add"] = Field(default="linear_add",
         description="linear_add (default) | envelope | absolute_add | srss | range_add")
     items: list[ComboItem] = Field(min_length=1, max_length=500, description=(
@@ -895,7 +905,7 @@ def define_combination(p: ComboP) -> dict[str, Any]:
         api_call("RespCombo.SetCaseList", rc.SetCaseList, p.name, 0 if kind == "case" else 1, n, f)
     back = read_combos(sap, [p.name])
     if back and back[0].get("type") != COMBO_TYPES[COMBO_CODES[p.type]]:
-        raise CSIValidationError(f"Combination type read back as {back[0].get('type')}, not {p.type}.")
+        raise CSIReadBackError(f"Combination type read back as {back[0].get('type')}, not {p.type}.")
     return _finish(p, plan, back[0] if back else None, was_locked, snap)
 
 

@@ -49,7 +49,8 @@ def _targets(sap: Any, collection: str, names: list[str] | None, group: str | No
         raise CSIValidationError(f"Give the {kind} names (or a group).")
     if len(set(names)) != len(names):
         raise CSIValidationError("Each name only once, please.")
-    missing = [n for n in names if n not in set(existing)]
+    have = set(existing)
+    missing = [n for n in names if n not in have]
     if missing:
         raise CSIValidationError(f"Not {kind} in the model: {missing[:20]}.",
                                  hint="Use the unique names get_objects lists.")
@@ -275,7 +276,8 @@ def define_joint_pattern(p: PatternP) -> dict[str, Any]:
             sap_api.set_pattern_xyz(sap, t, item, p.name, a, b, c, d, restriction, p.replace)
         # read back a few values: highest and lowest joints of the targets
         from model_read import read_points
-        pts = [q for q in read_points(sap, p.software) if item == 1 or q["name"] in set(targets)]
+        wanted = set(targets)
+        pts = [q for q in read_points(sap, p.software) if item == 1 or q["name"] in wanted]
         pts.sort(key=lambda q: q["z"])
         sample = pts[:3] + pts[-3:] if len(pts) > 6 else pts
         values = [{"point": q["name"], "x": q["x"], "y": q["y"], "z": q["z"],

@@ -57,10 +57,17 @@ set "CRC=%ERRORLEVEL%"
 type "%CLIENTS%"
 type "%CLIENTS%" >> "%LOG%"
 echo CLIENTS exit %CRC% >> "%LOG%"
-if not "%CRC%"=="0" echo Some client settings could not be changed. Add the %NAME% entry by hand: %SRV%\claude_desktop_config_snippet.json
-echo RESULT=OK >> "%LOG%"
+rem No labels or blocks below: this file has LF line ends (cmd can miss a label then) and the paths may hold brackets.
+if "%CRC%"=="0" echo RESULT=OK >> "%LOG%"
+if not "%CRC%"=="0" echo RESULT=PARTIAL: server installed, client settings not changed >> "%LOG%"
 echo.
 echo Installed:  %EXE%
+if not "%CRC%"=="0" echo Some client settings could not be changed (see the lines above).
+if not "%CRC%"=="0" echo Add the %NAME% entry by hand: %SRV%\claude_desktop_config_snippet.json
+if not "%CRC%"=="0" echo   Claude Desktop - Settings - Developer - Edit Config, inside "mcpServers".
+if not "%CRC%"=="0" echo.
+if not "%CRC%"=="0" pause
+if not "%CRC%"=="0" exit /b 2
 echo Next:
 echo   1. Start Claude Desktop again: it shows the "%NAME%" server.
 echo   2. Open the program with a model and ask Claude for the model status.

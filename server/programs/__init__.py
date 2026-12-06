@@ -40,6 +40,9 @@ def enabled() -> tuple[str, ...]:
     if unknown:
         log.warning("CSI_MCP_PROGRAMS: unknown program(s) %s ignored", sorted(unknown))
     picked = tuple(p for p in ALL if p in wanted)
+    if not picked:
+        # a server with no program lists no actions and looks merely empty: say what is wrong instead
+        raise ValueError(f"CSI_MCP_PROGRAMS names no known program ({raw!r}). Use any of {', '.join(ALL)}.")
     return picked
 
 

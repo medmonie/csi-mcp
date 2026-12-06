@@ -21,9 +21,9 @@ from pydantic import Field, model_validator
 
 from actions import ActionFailed, _dry, _refresh_view, action, bridge
 from csi_bridge import CSIApiError, CSIValidationError, api_call, as_list, describe_units, split_result
-from model_read import _try
+from model_read import _inv, _try
 from modelling import _start_edit, _targets
-from objects import MAX, _EditP
+from objects import MAX, _EditNoUnitsP, _EditP
 
 DOF = ("U1", "U2", "U3", "R1", "R2", "R3")
 SAMPLE = 20
@@ -149,14 +149,7 @@ def read_wind_pressure(sap: Any, area: str, software: str) -> list[dict[str, Any
     return [{"pattern": str(r[1]), "face": _inv(WIND_FACE, r[2]), "cp": _f(r[3])} for r in _rows(g, 4)]
 
 
-def _inv(d: dict[str, int], v: Any) -> Any:
-    try:
-        return {b: a for a, b in d.items()}.get(int(v), v)
-    except (TypeError, ValueError):
-        return v
-
-
-class WindPressureP(_EditP):
+class WindPressureP(_EditNoUnitsP):
     areas: list[str] | None = Field(default=None, max_length=MAX, description="area names (walls / shells)")
     group: str | None = Field(default=None, description="or a group: its areas")
     load_pattern: str = Field(description="an existing wind load pattern")
@@ -179,7 +172,7 @@ def assign_area_wind_pressure(p: WindPressureP) -> dict[str, Any]:
                                  hint="define_load_pattern type wind first.")
     plan = {"areas": len(areas), "first_areas": areas[:20], "load_pattern": p.load_pattern, "face": p.face,
             "cp": p.cp}
-    code = _try(sap, "LoadPatterns.AutoWind.GetAutoCode", p.load_pattern)
+    code = _try(sap, "LoadPatterns.GetAutoWindCode", p.load_pattern)
     plan["pattern_auto_wind_code"] = str(code[0]) if code else None
     if p.dry_run:
         return _dry(plan, model_locked=bridge.is_locked(sap))

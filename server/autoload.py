@@ -17,7 +17,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from actions import SoftwareP, _dry, action, bridge
-from csi_bridge import CSIValidationError, api_call, as_list
+from csi_bridge import CSIReadBackError, CSIValidationError, api_call, as_list
 from model_read import _try
 from modelling import _start_edit
 from objects import _EditP
@@ -339,7 +339,7 @@ def set_auto_load(p: AutoLoadP) -> dict[str, Any]:
                   and isinstance(v["read_back"], (int, float, bool))}
         real = {n: v for n, v in mism.items() if n not in unused}
         if real:
-            raise CSIValidationError(f"Read back differs: {real}")
+            raise CSIReadBackError(f"Read back differs: {real}")
         return {**plan, "read_back": {"code": str(c[0]) if c else None, **back}, **_notes(p.software, p.kind, code),
                 **({"not_kept_by_program": {n: v["given"] for n, v in unused.items()},
                     "not_kept_note": "The program keeps no value for these with the options given (they are not "
@@ -382,11 +382,11 @@ def set_auto_load(p: AutoLoadP) -> dict[str, Any]:
         cfn = "GetAutoWindCode" if p.kind == "wind" else "GetAutoSeismicCode"
         c = _try(sap, f"LoadPatterns.{cfn}", p.load_pattern)
     if not mine:
-        raise CSIValidationError(f"'{key}' has no row for '{p.load_pattern}' after the write.")
+        raise CSIReadBackError(f"'{key}' has no row for '{p.load_pattern}' after the write.")
     head = mine[0]
     mism = {f: {"given": v, "read_back": head.get(f)} for f, v in want.items() if not _same(_num(head.get(f)), _num(v))}
     if mism:
-        raise CSIValidationError(f"Read back differs: {mism}")
+        raise CSIReadBackError(f"Read back differs: {mism}")
     back = {k: v for k, v in head.items() if k not in ("GUID",) and k not in ETABS_DIAPH and v not in ("", None)}
     program_values = {k: v for k, v in back.items() if k not in want and k not in ETABS_OWN | ETABS_RANGE}
     diaph = [{k: r.get(k) for k in ("Story", "Diaphragm", "Width", "Depth", "X", "Y")} for r in mine

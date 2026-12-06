@@ -12,9 +12,9 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import (
-    ALLOW_UNLOCK, DRY_RUN, SNAPSHOT, SOFTWARE, UNITS, Params, _dry, _refresh_view, action, bridge,
+    ALLOW_UNLOCK, DRY_RUN, SNAPSHOT, SOFTWARE, UNITS, ActionFailed, Params, _dry, _refresh_view, action, bridge,
 )
-from csi_bridge import CSIValidationError, Software, UnitPreset, api_call, as_list, describe_units
+from csi_bridge import CSIApiError, CSIValidationError, Software, UnitPreset, api_call, as_list, describe_units
 from model_read import _area_assign, _frame_assign, _names, _point_assign, _try
 from modelling import _start_edit, _targets
 
@@ -36,6 +36,14 @@ def _restraint(value: Any) -> list[bool]:
 class _EditP(Params):
     software: Software = SOFTWARE
     units: UnitPreset = UNITS
+    allow_unlock: bool = ALLOW_UNLOCK
+    dry_run: bool = DRY_RUN
+    snapshot: bool = SNAPSHOT
+
+
+class _EditNoUnitsP(Params):
+    """Edit parameters for actions that take no length, force or temperature values (no `units`; audit L2)."""
+    software: Software = SOFTWARE
     allow_unlock: bool = ALLOW_UNLOCK
     dry_run: bool = DRY_RUN
     snapshot: bool = SNAPSHOT
@@ -734,6 +742,9 @@ class SelectP(Params):
     deselect: bool = Field(default=False, description="true: remove these from the selection instead")
     keep_existing: bool = Field(default=False, description=(
         "names / group / all / property / coordinate_range / plane: add to the current selection"))
+    dry_run: bool = Field(default=False, description=(
+        "true: check the request and report what would be selected (and whether the current selection is cleared); "
+        "the selection is left as it is"))
 
     @model_validator(mode="after")
     def _check(self) -> "SelectP":
@@ -854,7 +865,10 @@ def select_objects(p: SelectP) -> dict[str, Any]:
                 missing = sorted(set(names) - set(_names(sap, coll)))
                 if missing:
                     raise CSIValidationError(f"Not in the model ({coll[:-3].lower()}s): {missing[:20]}.")
-    if p.mode == "clear" or (p.mode != "invert" and not p.keep_existing and not p.deselect):
+    clears = p.mode == "clear" or (p.mode != "invert" and not p.keep_existing and not p.deselect)
+    if p.dry_run:
+        return _select_plan(sap, p, clears)
+    if clears:
         api_call("SelectObj.ClearSelection", sap.SelectObj.ClearSelection)
     how = "program"
     with bridge.units_scope(sap, p.units):
@@ -890,14 +904,7 @@ def select_objects(p: SelectP) -> dict[str, Any]:
                     for n in picked[kind]:
                         api_call(f"{coll}.SetSelected", getattr(sap, coll).SetSelected, n, not p.deselect)
     _refresh_view(sap)
-    g = _try(sap, "SelectObj.GetSelected")
-    counts: dict[str, int] = {}
-    names: dict[str, list[str]] = {}
-    for t, n in zip(as_list(g[1]), as_list(g[2])) if g else []:
-        k = OBJ_TYPES.get(int(t), str(t))
-        counts[k] = counts.get(k, 0) + 1
-        if len(names.setdefault(k, [])) < 300:
-            names[k].append(str(n))
+    counts, names = _selection(sap)
     out = {"mode": p.mode, "selected": counts, "selected_total": sum(counts.values()), "names": names}
     if p.mode in ("property", "coordinate_range", "plane"):
         out["how"] = how
@@ -906,13 +913,49 @@ def select_objects(p: SelectP) -> dict[str, Any]:
     return out
 
 
+def _selection(sap: Any) -> tuple[dict[str, int], dict[str, list[str]]]:
+    g = _try(sap, "SelectObj.GetSelected")
+    counts: dict[str, int] = {}
+    names: dict[str, list[str]] = {}
+    for t, n in zip(as_list(g[1]), as_list(g[2])) if g else []:
+        k = OBJ_TYPES.get(int(t), str(t))
+        counts[k] = counts.get(k, 0) + 1
+        if len(names.setdefault(k, [])) < 300:
+            names[k].append(str(n))
+    return counts, names
+
+
+def _select_plan(sap: Any, p: SelectP, clears: bool) -> dict[str, Any]:
+    """select_objects dry run (audit L3): the request is checked, nothing is selected or cleared."""
+    counts, _ = _selection(sap)
+    would: dict[str, Any] = {"mode": p.mode, "deselect": p.deselect, "clears_current_selection": clears,
+                             "current_selection": counts}
+    if p.mode == "names":
+        would["objects"] = {k: v for k, v in (("points", p.points), ("frames", p.frames), ("areas", p.areas)) if v}
+    elif p.mode == "group":
+        would["group"] = p.group
+    elif p.mode == "property":
+        would["property"] = {"kind": p.property_kind, "name": p.property}
+    elif p.mode in ("coordinate_range", "plane"):
+        would.update({"box": p.box, "units": describe_units(p.units)} if p.mode == "coordinate_range"
+                     else {"plane": p.plane, "through_point": p.plane_point})
+    if p.mode in ("property", "coordinate_range", "plane") and p.software != "SAP2000":
+        with bridge.units_scope(sap, p.units):
+            picked = _emulated_pick(sap, p)
+        would["objects"] = {k: v[:300] for k, v in picked.items() if v}
+        would["counts"] = {k: len(v) for k, v in picked.items() if v}
+    elif p.mode in ("property", "coordinate_range", "plane"):
+        would["objects"] = "chosen by the program's own selection call when run"
+    return {"dry_run": True, "changed": False, "would": would}
+
+
 # --------------------------------------------------------------------------- delete
 
 DELETE_COLL = {"points": "PointObj", "frames": "FrameObj", "areas": "AreaObj", "links": "LinkObj",
                "cables": "CableObj", "tendons": "TendonObj", "solids": "SolidObj"}
 
 
-class DeleteP(_EditP):
+class DeleteP(_EditNoUnitsP):
     kind: Literal["points", "frames", "areas", "links", "cables", "tendons", "solids"] = Field(description=(
         "points | frames | areas[[ES: | links]][[S: | cables | tendons | solids]]"))
     names: list[str] | None = Field(default=None, max_length=MAX, description="objects to delete")
@@ -933,21 +976,38 @@ def delete_objects(p: DeleteP) -> dict[str, Any]:
     snap, was_locked = _start_edit(p, sap, "before_delete", "delete objects")
     points_before = set(_names(sap, "PointObj")) if p.kind != "points" else set()
     obj = getattr(sap, coll)
+    failure: CSIApiError | None = None
     for n in objs:
-        if p.kind == "points":
-            api_call("PointObj.DeleteSpecialPoint", obj.DeleteSpecialPoint, n)
-        else:
-            api_call(f"{coll}.Delete", obj.Delete, n)
+        try:
+            if p.kind == "points":
+                api_call("PointObj.DeleteSpecialPoint", obj.DeleteSpecialPoint, n)
+            else:
+                api_call(f"{coll}.Delete", obj.Delete, n)
+        except CSIApiError as exc:       # stop here, and say below what is already gone
+            failure = exc
+            break
     _refresh_view(sap)
     left = set(_names(sap, coll))
     kept = [n for n in objs if n in left]
     deleted = [n for n in objs if n not in left]
     out = {**plan, "deleted": len(deleted), "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
+    if failure is not None:
+        raise ActionFailed({**out, "applied": bool(deleted), "deleted_names": deleted[:100], "not_deleted": kept[:100],
+                            "error_type": "CSIApiError", "message": f"Deleting stopped at a failed call: {failure}",
+                            "hint": "The objects in deleted_names are gone; check the model before repeating the "
+                                    "call for the rest."})
     if points_before:
         gone = sorted(points_before - set(_names(sap, "PointObj")))
         if gone:
             out["points_removed_with_them"] = gone[:100]
             out["points_note"] = "the program removes end points that nothing else uses"
+    if kept and p.kind != "points":
+        # the program answered 0 for these and they are still in the model
+        raise ActionFailed({**out, "applied": bool(deleted), "not_deleted": kept[:100], "error_type": "NotKeptAsGiven",
+                            "message": f"{len(kept)} of {len(objs)} {p.kind} are still in the model although the "
+                                       "program reported no error.",
+                            "hint": "Check them in the program (get_objects / get_object_assignments) before "
+                                    "repeating the call."})
     if kept:
         out["kept"] = kept[:100]
         out["kept_reason"] = "points still connected to frames / areas (or carrying assignments) stay in the model"

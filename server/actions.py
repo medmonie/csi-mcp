@@ -16,7 +16,7 @@ import os
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -93,6 +93,9 @@ class NoParams(Params):
 class HelpP(Params):
     topic: str | None = Field(default=None, max_length=80, description=(
         "an action name for its full parameter list; omitted = the list of actions; 'all' = everything (very large)"))
+    topics: list[Annotated[str, Field(max_length=80)]] | None = Field(
+        default=None, min_length=1, max_length=10, description=(
+        "several action names at once (up to 10), instead of topic"))
 
 
 DISCARD = Field(default=False, description=(
@@ -211,6 +214,8 @@ class AnalysisOptionsP(Params):
             raise ValueError("give active_dof, run_cases and / or floor_mesh")
         if isinstance(self.active_dof, str) and self.active_dof not in DOF_PRESETS:
             raise ValueError(f"active_dof preset must be one of {', '.join(DOF_PRESETS)}")
+        if isinstance(self.active_dof, list) and not self.active_dof:
+            raise ValueError("active_dof: give at least one degree of freedom (an empty list would switch all off)")
         return self
 
 
@@ -729,7 +734,8 @@ def set_analysis_options(p: AnalysisOptionsP) -> dict[str, Any]:
             "before": before}
     if p.dry_run:
         locked = bridge.is_locked(sap)
-        return _dry(plan, model_locked=locked, needs_allow_unlock=bool(locked and dof) and not p.allow_unlock)
+        return _dry(plan, model_locked=locked,
+                    needs_allow_unlock=bool(locked and (dof or p.floor_mesh)) and not p.allow_unlock)
     was_locked = _lock(sap, p.allow_unlock, "change analysis options") if (dof or p.floor_mesh) else False
     if dof:
         api_call("Analyze.SetActiveDOF", sap.Analyze.SetActiveDOF, dof)
@@ -748,7 +754,21 @@ def set_analysis_options(p: AnalysisOptionsP) -> dict[str, Any]:
                    "MergeJoints": ("Yes" if fm.merge_joints else "No") if rect else ""}
             extra["table_edit"] = edit_table(sap, FLOOR_MESH_TABLE, [], update=lambda r: row)
         after = read_analysis_options(sap, p.software)
-    return {**plan, "after": after, "model_was_unlocked": was_locked, **extra}
+    # compare what can be read back; an option the program does not answer for is left unconfirmed, not failed
+    wrong: dict[str, Any] = {}
+    if dof and "active_dof" in after and after["active_dof"] != plan["active_dof"]:
+        wrong["active_dof"] = after["active_dof"]
+    flags = after.get("run_cases")
+    if flags is not None and p.run_cases:
+        for name, run in p.run_cases.items():
+            # "*" covers every case not named itself; the program's internal cases (~...) are left out of the check
+            want = ({n: bool(run) for n in flags if n not in p.run_cases and not n.startswith("~")}
+                    if name == "*" else {name: bool(run)})
+            wrong.update({f"run_cases.{n}": flags[n] for n, v in want.items() if n in flags and flags[n] != v})
+    result = {**plan, "after": after, "model_was_unlocked": was_locked, **extra}
+    if wrong:
+        result["not_kept_as_given"] = wrong
+    return result
 
 
 @action("run_analysis", "Save, run the analysis of every case set to run, and report runtime, the status of "
@@ -821,8 +841,9 @@ def _log_summary(model_path: str | None) -> dict[str, Any] | None:
         if not log.is_file():
             return None
         if log.stat().st_size > 16 << 20:      # a diagnostic extra: do not load a huge log into memory
-            return {"note": f"{log.name} is over 16 MiB and was not read; get_analysis_log reads it."}
-        info = parse_log(log.read_text(encoding="utf-8", errors="replace"), max_lines=5)
+            return {"note": f"{log.name} is over 16 MiB and was not read for this summary; get_analysis_log "
+                            "reads logs up to 64 MiB."}
+        info = parse_log(log.read_text(encoding="latin-1", errors="replace"), max_lines=5)
     except Exception:  # noqa: BLE001 - the log is a diagnostic extra, never a reason to fail the run
         return None
     if not info.get("warnings") and info.get("stable") is not False:
@@ -915,7 +936,8 @@ def query_database_table(p: QueryP) -> dict[str, Any]:
     export_path = None
     if p.export in ("csv", "xlsx", "json") or (p.export == "auto" and len(df) > p.max_rows):
         try:
-            export_path = str(safety.export_frame(df, f"{p.software}_{key}", p.export if p.export != "auto" else "csv"))
+            export_path = str(safety.export_frame(df, f"{p.software}_{key}", p.export if p.export != "auto" else "csv",
+                                                  auto=p.export == "auto"))
         except OSError:
             if p.export != "auto":
                 raise TableError("Cannot write the requested table export. Check the CSI_MCP_OUTPUT directory.")

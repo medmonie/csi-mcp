@@ -24,7 +24,7 @@ from actions import (
 from csi_bridge import (UNIT_PRESETS, CSIValidationError, Software, UnitPreset, api_call, describe_units,
                         same_file, user_path)
 from model_read import _names
-from safety import check_input_file
+from safety import check_input_file, output_target, staged_file
 
 # section key -> (action, kind)   kind: list = one call per item | one = a single call | rows = compact rows
 STEPS: list[tuple[str, str, str]] = [
@@ -109,7 +109,9 @@ EXT = {"SAP2000": ".sdb", "ETABS": ".edb", "SAFE": ".fdb"}
         options={"kind": {"grid_only": "EF"}})
 def new_model(p: NewModelP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
-    path = Path(p.file_path)
+    # the same path rules as open / save: ~ and folder variables expanded, and made absolute here, so the file checked
+    # below is the file the program writes (a relative path means one folder to this server and another to the program)
+    path = Path(user_path(p.file_path))
     if path.suffix.lower() != EXT[p.software]:
         raise CSIValidationError(f"A {p.software} model file ends in {EXT[p.software]}.")
     if not path.parent.is_dir():
@@ -190,7 +192,7 @@ def _nest(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def read_spec_file(path: str) -> dict[str, Any]:
-    f = Path(path)
+    f = Path(user_path(path))
     if not f.is_file():
         raise CSIValidationError(f"Spec file not found: {path}")
     check_input_file(f)
@@ -221,14 +223,19 @@ def read_spec_file(path: str) -> dict[str, Any]:
     return spec
 
 
+def _template_targets(path: str) -> tuple[Path, Path]:
+    """The workbook and the JSON next to it: new files only, through the export path checks (audit L5)."""
+    f = output_target(path, ".xlsx", False, "templates", "spec_template", error=CSIValidationError)
+    j = f.with_suffix(".json")
+    if j.exists():
+        raise CSIValidationError(f"{j} exists.", hint="Choose an unused base filename.")
+    return f, j
+
+
 def write_template(path: str) -> dict[str, Any]:
     """The EXAMPLE as an XLSX (a sheet per section, headers = fields; lists as JSON) and as JSON next to it."""
     import pandas as pd
-    f = Path(path)
-    if f.suffix.lower() != ".xlsx":
-        raise CSIValidationError("The template is an .xlsx file.")
-    if not f.parent.is_dir():
-        raise CSIValidationError(f"Folder not found: {f.parent}")
+    f, j = _template_targets(path)
 
     def flat(d: dict[str, Any], pre: str = "") -> dict[str, Any]:
         o: dict[str, Any] = {}
@@ -239,10 +246,7 @@ def write_template(path: str) -> dict[str, Any]:
                 o[f"{pre}{k}"] = json.dumps(v) if isinstance(v, list) else v
         return o
 
-    j = f.with_suffix(".json")
-    if f.exists() or j.exists():
-        raise CSIValidationError("A template destination already exists. Choose an unused base filename.")
-    with pd.ExcelWriter(f) as xw:
+    with staged_file(f) as tmp, pd.ExcelWriter(tmp) as xw:
         pd.DataFrame([{"key": "units", "value": EXAMPLE["units"]},
                       {"key": "description", "value": EXAMPLE["description"]}]).to_excel(xw, sheet_name="settings", index=False)
         for key, _, kind in STEPS:
@@ -251,7 +255,8 @@ def write_template(path: str) -> dict[str, Any]:
                 continue
             rows = [rows] if kind == "one" else rows
             pd.DataFrame([flat(r) for r in rows]).to_excel(xw, sheet_name=key, index=False)
-    j.write_text(json.dumps(EXAMPLE, indent=1), encoding="utf-8")
+    with staged_file(j) as tmp:
+        tmp.write_text(json.dumps(EXAMPLE, indent=1), encoding="utf-8")
     return {"template_xlsx": str(f), "template_json": str(j), "sheets": ["settings"] + [k for k in KEYS
                                                                                          if k in EXAMPLE]}
 
@@ -475,12 +480,14 @@ def _counts(sap: Any) -> dict[str, int]:
 def build_model_from_spec(p: SpecP) -> dict[str, Any]:
     if p.write_template:
         if p.dry_run:
-            return _dry({"template_xlsx": p.write_template, "template_json": str(Path(p.write_template).with_suffix(".json"))})
+            f, j = _template_targets(p.write_template)
+            return _dry({"template_xlsx": str(f), "template_json": str(j)})
         return write_template(p.write_template)
     spec = dict(p.spec) if p.spec is not None else read_spec_file(p.spec_file or "")
     save = spec.get("save_as")
     if save is not None:
-        if not isinstance(save, str) or Path(save).suffix.lower() != EXT[p.software] or not Path(save).parent.is_dir():
+        if (not isinstance(save, str) or Path(save).suffix.lower() != EXT[p.software]
+                or not Path(user_path(save)).parent.is_dir()):
             raise CSIValidationError(f"save_as requires an existing directory and a {EXT[p.software]} filename.")
     units = p.units or spec.get("units") or "kN_m_C"
     if units not in UNIT_PRESETS:

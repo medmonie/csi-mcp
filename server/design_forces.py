@@ -122,5 +122,6 @@ def get_design_forces(p: DesignForcesP) -> dict[str, Any]:
     out["rows"] = records(frame, p.max_rows)
     out["truncated"] = len(frame) > p.max_rows
     fmt = {"auto": "csv" if len(frame) > p.max_rows else None, "none": None}.get(p.export, p.export)
-    out["export_path"] = str(safety.export_frame(frame, f"{p.software}_{p.kind}_design_forces", fmt)) if fmt else None
+    out["export_path"] = (str(safety.export_frame(frame, f"{p.software}_{p.kind}_design_forces", fmt,
+                                                  auto=p.export == "auto")) if fmt else None)
     return out

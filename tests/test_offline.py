@@ -40,10 +40,18 @@ def test_catalogue_and_help():
     text = catalog.tool_description("all")
     for name in ACTIONS:
         assert f"- {name}" in text
-    assert "allow_unlock?" in text and "DESIGN: Claude never chooses" in text
+    # the description names every action with one line; parameters are in help (audit 30 Nov M4, done 5 Dec)
+    assert "allow_unlock?" not in text and "(software" not in text and "DESIGN: Claude never chooses" in text
+    assert "params.topic" in text and len(text) < 22_000
+    for line in text.split("READ ACTIONS")[1].splitlines():
+        assert len(line) < 200, line
     h = call("help", {"topic": "assign_point_or_frame_load"})
     p = h["assign_point_or_frame_load"]["params"]
     assert p["target_type"]["one_of"] == ["point", "frame"] and p["replace"]["default"] is True
+    both = call("help", {"topics": ["create_points", "create_frames"]})
+    assert list(both) == ["create_points", "create_frames"] and "xyz" in json.dumps(both["create_points"]["params"])
+    bad = call("help", {"topics": ["create_points", "nope"]})
+    assert bad["_error"] and "Unknown help topic 'nope'" in bad["message"]
     assert set(catalog.help_data()["readActions"]) >= {"get_model_status", "query_database_table"}
     assert "help" not in ACTIONS
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
@@ -655,7 +663,7 @@ def sap_fresh():
 
 def test_program_filter_and_tags(monkeypatch):
     t = catalog.tool_description("all")
-    assert "- set_area_mesh(" in t and "[SAP2000]" in t and "get_stories(software, units?) [ETABS, SAFE]" in t
+    assert "- set_area_mesh [SAP2000, ETABS]:" in t and "- get_stories [ETABS, SAFE]:" in t
     monkeypatch.setenv("CSI_MCP_PROGRAMS", "ETABS,SAFE")
     t2 = catalog.tool_description("all")
     assert "define_joint_pattern" not in t2 and "ETABS | SAFE" in t2 and len(t2) < len(t)
@@ -767,17 +775,23 @@ def test_edition_text_is_program_specific(monkeypatch):
             ("ETABS", ["get_stories", "story_drifts", "pier / spandrel", "with label and story", ".edb"],
              ["surface_pressure", "joint_patterns", ".sdb", "SAP2000:"]),
             ("SAP2000", ["set_area_mesh", "define_joint_pattern", "surface_pressure", ".sdb", "'Grid Lines' table"],
-             ["get_stories", "story_drifts", "pier / spandrel", "with label and story", ".edb", "story?"]),
+             ["get_stories", "story_drifts", "pier / spandrel", "with label and story", ".edb"]),
             ("SAFE", ["get_stories", "story and joint drifts", ".fdb", "with label and story"],
-             ["set_area_mesh", "surface_pressure", "pier / spandrel", "story_charts", ".edb", "face?"])):
+             ["set_area_mesh", "surface_pressure", "pier / spandrel", "story_charts", ".edb"])):
         monkeypatch.setenv("CSI_MCP_PROGRAM", prog)
         text = catalog.tool_description("all")
         listing = text.split("READ ACTIONS")[1]
-        assert "software" not in listing and "[[" not in text, prog
+        # the edition's wording: the description (one line per action) and help (full summaries and parameters)
+        everything = catalog.help_data()
+        full = json.dumps([everything["readActions"], everything["editActions"]], ensure_ascii=False)
+        assert "software" not in listing and "[[" not in text and not re.search(r"\[\[[ESF]+:", full), prog
+        assert '"software"' not in full, prog
         for word in present:
-            assert word in text, (prog, word)
+            assert word in text or word in full, (prog, word)
+        summaries = " ".join(e["summary"] for part in ("readActions", "editActions")
+                             for e in everything[part].values())
         for word in absent:
-            assert word not in listing, (prog, word)
+            assert word not in listing and word not in summaries, (prog, word)
         h = catalog.help_data("assign_area_load")["assign_area_load"]["params"]
         assert ("surface_pressure" in h["load_type"]["one_of"]) == (prog == "SAP2000")
         assert ("face" in h) == (prog == "SAP2000") and "software" not in h
@@ -3030,3 +3044,89 @@ def test_v6_sap2000_energy_tables_refused():
     sap = fresh("SAP2000")
     with pytest.raises(CSIValidationError, match="blocking"):
         bridge.read_table(sap, "SAP2000", "Element Nonlinear Energy By Group")
+
+
+# --------------------------------------------------------------------------- 0.33.0: audit lows, default combinations
+def test_l2_units_only_where_numbers_have_units():
+    """Audit L2: actions without length / force / temperature values no longer take `units`."""
+    from actions import ACTIONS
+    no_units = ["define_load_pattern", "define_function", "define_combination", "delete_objects", "create_links",
+                "define_diaphragm", "assign_pier_spandrel", "define_solid_property", "define_staged_construction",
+                "define_vehicles", "define_moving_load_case", "assign_area_wind_pressure", "assign_design_procedure",
+                "assign_point_local_axes", "assign_area_edge_constraint"]
+    for n in no_units:
+        assert "units" not in ACTIONS[n].params.model_fields, n
+    for n in ("assign_frame_hinges", "create_frames", "define_material", "assign_area_load"):
+        assert "units" in ACTIONS[n].params.model_fields, n
+    fresh("SAP2000")
+    r = call("define_load_pattern", {"software": "SAP2000", "name": "W1", "type": "wind", "units": "kN_m_C",
+                                     "dry_run": True})
+    assert r["_error"] and "units" in str(r)
+
+
+def test_l3_select_objects_dry_run_keeps_the_selection():
+    sap = fresh("SAP2000")
+    call("set_group", {"software": "SAP2000", "operation": "define", "name": "G1"})
+    call("set_group", {"software": "SAP2000", "operation": "add", "name": "G1", "frames": ["F1"]})
+    s = call("select_objects", {"software": "SAP2000", "mode": "names", "areas": ["A1"]})
+    assert s["selected_total"] == 1
+    d = call("select_objects", {"software": "SAP2000", "mode": "group", "group": "G1", "dry_run": True})
+    assert d["dry_run"] and d["would"]["clears_current_selection"] and d["would"]["current_selection"] == {"area": 1}
+    assert call("select_objects", {"software": "SAP2000", "mode": "names", "areas": ["A1"], "keep_existing": True,
+                                   "dry_run": True})["would"]["objects"] == {"areas": ["A1"]}
+    bad = call("select_objects", {"software": "SAP2000", "mode": "group", "group": "NOPE", "dry_run": True})
+    assert bad["_error"]
+    after = call("select_objects", {"software": "SAP2000", "mode": "names", "areas": ["A1"], "keep_existing": True})
+    assert after["selected_total"] == 1          # the dry runs selected nothing
+
+
+def test_l4_exports_refused_in_hidden_profile_folders(tmp_path, monkeypatch):
+    import pytest
+    import safety
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / "work").mkdir()
+    with pytest.raises(ValueError, match="hidden folder"):
+        safety.output_target(str(tmp_path / ".claude" / "x.csv"), ".csv", False, "exports", "x")
+    assert safety.output_target(str(tmp_path / "work" / "x.csv"), ".csv", False, "exports", "x").name == "x.csv"
+
+
+def test_l5_template_goes_through_the_export_checks(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    fresh("SAP2000")
+    (tmp_path / ".codex").mkdir()
+    bad = call("build_model_from_spec", {"software": "SAP2000", "write_template": str(tmp_path / ".codex" / "t.xlsx"),
+                                         "dry_run": True})
+    assert bad["_error"] and "hidden folder" in bad["message"]
+    (tmp_path / "t.json").write_text("{}")
+    bad = call("build_model_from_spec", {"software": "SAP2000", "write_template": str(tmp_path / "t.xlsx")})
+    assert bad["_error"] and "exists" in bad["message"] and not (tmp_path / "t.xlsx").exists()
+    ok = call("build_model_from_spec", {"software": "SAP2000", "write_template": str(tmp_path / "u.xlsx")})
+    assert "_error" not in ok, ok
+    assert (tmp_path / "u.xlsx").stat().st_size > 0 and (tmp_path / "u.json").exists()
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith("tmp")]       # staged files cleaned up
+
+
+def test_default_design_combinations_only_when_asked():
+    sap = fresh("ETABS")
+    before = list(sap.RespCombo.names)
+    d = call("set_design_settings", {"software": "ETABS", "kind": "steel_frame", "add_default_combinations": True,
+                                     "dry_run": True})
+    assert d["dry_run"] and d["would"]["add_default_combinations"] and sap.RespCombo.names == before
+    r = call("set_design_settings", {"software": "ETABS", "kind": "steel_frame", "add_default_combinations": True})
+    assert "_error" not in r, r
+    assert r["done"]["default_combinations_added"] == ["DStlS1"]
+    again = call("set_design_settings", {"software": "ETABS", "kind": "steel_frame",
+                                         "add_default_combinations": True})
+    assert again["done"]["default_combinations_added"] == [] and "default_combinations_note" in again["done"]
+    c = call("set_design_settings", {"software": "ETABS", "kind": "composite_column",
+                                     "add_default_combinations": True})
+    assert c["done"]["default_combinations_added"] == ["DCmpCS1"]
+    bad = call("set_design_settings", {"software": "ETABS", "kind": "concrete_slab", "add_default_combinations": True})
+    assert bad["_error"] and "no default combinations call" in str(bad)
+    sap.RespCombo.AddDesignDefaultCombos_1 = None                     # ETABS 23.2: no _1 in its type library
+    bad = call("set_design_settings", {"software": "ETABS", "kind": "composite_column",
+                                       "add_default_combinations": True})
+    assert bad["_error"] and "23.3.2" in bad["message"]

@@ -22,7 +22,7 @@ from pydantic import Field
 import safety
 from actions import Params, SOFTWARE, UNITS, _selection, action, bridge
 from csi_bridge import (MAX_TABLE_CELLS, COMError, CSIApiError, CSIError, CSIValidationError, Software, UnitPreset,
-                        api_call, api_value, as_list, describe_units, split_result)
+                        api_call, api_value, as_list, describe_units, split_result, user_path)
 from table_tools import TableError, py, records
 
 OBJ_HEAD = ["LoadCase", "StepType", "StepNum"]
@@ -369,7 +369,8 @@ def get_results(p: ResultsP) -> dict[str, Any]:
                                      "truncated": len(env) > p.max_rows}
         if len(env) > p.max_rows and p.export != "none":
             res["envelope_by_object"]["export_path"] = str(safety.export_frame(
-                env, f"{p.software}_{p.result_type}_envelope", "csv" if p.export in ("auto", "none") else p.export))
+                env, f"{p.software}_{p.result_type}_envelope", "csv" if p.export in ("auto", "none") else p.export,
+                auto=p.export == "auto"))
     shown = df
     if p.component:
         col = next((c for c in comps if c.lower() == p.component.lower()), None)
@@ -379,7 +380,8 @@ def get_results(p: ResultsP) -> dict[str, Any]:
     res["rows"] = records(shown, p.max_rows)
     res["truncated"] = len(df) > p.max_rows
     fmt = {"auto": "csv" if len(df) > p.max_rows else None, "none": None}.get(p.export, p.export)
-    res["export_path"] = str(safety.export_frame(shown, f"{p.software}_{p.result_type}", fmt)) if fmt else None
+    res["export_path"] = (str(safety.export_frame(shown, f"{p.software}_{p.result_type}", fmt, auto=p.export == "auto"))
+                          if fmt else None)
     return res
 
 
@@ -468,7 +470,7 @@ def parse_log(text: str, max_lines: int = 60) -> dict[str, Any]:
         "periods, equations, start / complete time.", "Results", "read", LogP)
 def get_analysis_log(p: LogP) -> dict[str, Any]:
     if p.model_path:
-        model = Path(p.model_path).expanduser()
+        model = Path(user_path(p.model_path))
         if model.suffix.lower() not in bridge.spec(p.software).model_extensions or not model.is_file():
             raise CSIValidationError("model_path must be an existing model for the selected program.")
     else:

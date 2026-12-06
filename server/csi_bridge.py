@@ -180,6 +180,15 @@ class CSIValidationError(CSIError):
     """Invalid user input detected before touching the model."""
 
 
+class CSIReadBackError(CSIValidationError):
+    """An edit ran, but the program holds something else than was asked (found by reading it back).
+
+    Raised AFTER the model changed, so it is answered like `not_kept_as_given` (error_type NotKeptAsGiven,
+    applied: true) and not like a refused request: repeating the call as it is would apply the edit twice."""
+
+    error_type = "NotKeptAsGiven"
+
+
 # --------------------------------------------------------------------------- #
 # Paths given by the model
 # --------------------------------------------------------------------------- #
@@ -600,7 +609,11 @@ class CSIBridge:
         conn = self._connections.get(spec.name)
         if not conn or not self._probe(conn.api_object):
             if conn and (self._editing or conn.launched_by_bridge):
-                raise CSIConnectionError("Previous CSI instance is unavailable. Check model status before editing.")
+                raise CSIConnectionError(
+                    "Previous CSI instance is unavailable. Check model status before editing.",
+                    hint=f"The {spec.name} this server was working with no longer answers (closed, restarted or "
+                         "busy in a dialog). Call connect to attach to the running program again, then check "
+                         "the model (get_model_status) before repeating an edit.")
             conn = self.connect(spec.name)
         if self._pinned is not None:
             self._pinned[spec.name] = conn

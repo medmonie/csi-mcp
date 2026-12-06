@@ -13,7 +13,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import Params, _dry, action, bridge
-from csi_bridge import CSIValidationError, api_call, describe_units
+from csi_bridge import CSIReadBackError, CSIValidationError, api_call, describe_units
 from model_read import _try
 from modelling import _start_edit
 from objects import _EditP
@@ -138,8 +138,8 @@ def set_frame_rebar(p: RebarP) -> dict[str, Any]:
         back = read_rebar(sap, p.section)
     want = "beam" if p.beam else "column"
     if not back or back.get("kind") != want:
-        raise CSIValidationError(f"The program did not keep {want} reinforcement on '{p.section}'.",
-                                 hint=f"Read back: {back}")
+        raise CSIReadBackError(f"The program did not keep {want} reinforcement on '{p.section}'.",
+                               hint=f"Read back: {back}")
     given = p.beam.model_dump() if p.beam else {k: v for k, v in p.column.model_dump().items()}
     diff = {k: (v, back.get(k)) for k, v in given.items() if k in back and
             (abs(float(back[k]) - float(v)) > 1e-6 * max(1.0, abs(float(v))) if isinstance(v, (int, float))

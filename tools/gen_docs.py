@@ -10,6 +10,18 @@ import catalog  # noqa: E402
 import edition  # noqa: E402
 
 
+def _fields(fields: dict, prefix: str = "") -> list[str]:
+    """The fields of an object parameter, one text each ('name?' = optional), nested ones with a dotted name."""
+    out = []
+    for name, d in fields.items():
+        text = f"`{prefix}{name}{'' if d['required'] else '?'}` {d['description']}"
+        if d.get("one_of"):
+            text += " (one of: " + ", ".join(map(str, d["one_of"])) + ")"
+        out.append(text)
+        out += _fields(d.get("fields") or {}, f"{prefix}{name}.")
+    return out
+
+
 def actions_markdown() -> str:
     prog = edition.current()
     tool = edition.server_name()
@@ -30,6 +42,8 @@ def actions_markdown() -> str:
                     desc = d["description"].replace("|", "\\|")
                     if d.get("one_of"):
                         desc += " (one of: " + ", ".join(map(str, d["one_of"])) + ")"
+                    if d.get("fields"):
+                        desc += " Fields: " + "; ".join(_fields(d["fields"])).replace("|", "\\|")
                     default = "" if d["required"] else f"`{d.get('default')}`"
                     lines.append(f"| `{p}` | {'yes' if d['required'] else ''} | {default} | {desc} |")
                 lines.append("")

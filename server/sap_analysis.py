@@ -16,11 +16,11 @@ from pydantic import Field
 
 from actions import Params, _dry, _refresh_view, action, bridge
 from autoload import table_fields
-from csi_bridge import CSIValidationError, api_call, as_list, describe_units
+from csi_bridge import CSIReadBackError, CSIValidationError, api_call, as_list, describe_units
 from db_edit import edit_table, read_table, write_table
 from model_read import _try
 from modelling import _start_edit
-from objects import _EditP
+from objects import _EditNoUnitsP, _EditP
 
 # --------------------------------------------------------------------------- staged construction
 
@@ -51,7 +51,7 @@ class Stage(Params):
     comment: str = Field(default="", description="comment")
 
 
-class StagedP(_EditP):
+class StagedP(_EditNoUnitsP):
     name: str = Field(min_length=1, description="the staged construction load case")
     stages: list[Stage] = Field(min_length=1, max_length=500, description="the stages, in order")
     geometric_nonlinearity: Literal["none", "p_delta", "p_delta_large_displacements"] = Field(description=(
@@ -128,10 +128,10 @@ def define_staged_construction(p: StagedP) -> dict[str, Any]:
                      "operations": ops})
     want = [len(s.operations) for s in p.stages]
     if [len(b["operations"]) for b in back] != want:
-        raise CSIValidationError(f"Read back differs: {back}")
+        raise CSIReadBackError(f"Read back differs: {back}")
     td_back = bool(td[0]) if td else None
     if td_back is not None and td_back != p.time_dependent_material:
-        raise CSIValidationError(f"Time-dependent material read back {td_back}, not {p.time_dependent_material}.")
+        raise CSIReadBackError(f"Time-dependent material read back {td_back}, not {p.time_dependent_material}.")
     return {**plan, "read_back": back, "time_dependent_material_read_back": td_back, "model_was_unlocked": was_locked,
             **({"snapshot": snap} if snap else {})}
 
@@ -271,7 +271,7 @@ def define_lane(p: LaneP) -> dict[str, Any]:
         res = edit_table(sap, LANE_KEY, rows, drop=lambda r: r.get("Lane") == p.name)
         back = [r for r in read_table(sap, LANE_KEY)[2] if r.get("Lane") == p.name]
     if len(back) != len(p.frames):
-        raise CSIValidationError(f"Lane read back has {len(back)} rows for {len(p.frames)} frames.", hint=str(back))
+        raise CSIReadBackError(f"Lane read back has {len(back)} rows for {len(p.frames)} frames.", hint=str(back))
     return {**plan, "table_edit": res, "read_back": back, "model_was_unlocked": was_locked,
             **({"snapshot": snap} if snap else {})}
 
@@ -288,7 +288,7 @@ class StdVehicle(Params):
         "other fields of 'Vehicles 1 - Standard Vehicles' with the designer's values"))
 
 
-class VehicleP(_EditP):
+class VehicleP(_EditNoUnitsP):
     vehicles: list[StdVehicle] = Field(min_length=1, max_length=50, description="all the model's standard vehicles")
     replace_existing: bool = Field(default=False, description=(
         "the model already has vehicles: true replaces them with these"))
@@ -344,7 +344,7 @@ class MovingAssign(Params):
     lanes: list[str] = Field(min_length=1, description="lanes this vehicle class may load")
 
 
-class MovingCaseP(_EditP):
+class MovingCaseP(_EditNoUnitsP):
     name: str = Field(min_length=1, description="moving-load case name")
     assignments: list[MovingAssign] = Field(min_length=1, max_length=50, description="vehicle class assignments")
     multilane_factors: list[float] = Field(min_length=1, max_length=50, description=(

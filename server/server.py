@@ -54,7 +54,7 @@ import catalog
 import edition
 import programs
 from actions import ACTIONS, ActionFailed, HelpP, bridge
-from csi_bridge import CSIError, CSIValidationError, ComExecutor
+from csi_bridge import CSIApiError, CSIError, CSIReadBackError, CSIValidationError, ComExecutor
 from table_tools import TableError
 from stdio_transport import serve
 from windows_lock import exclusive
@@ -185,8 +185,11 @@ def dispatch(action: str, params: dict[str, Any] | None, allow_read: bool = True
         raise ValueError('params must be an object, e.g. {"software": "ETABS"}.')
     name = (action or "").strip()
     if name == "help":
-        topic = HelpP.model_validate(params).topic
-        return catalog.help_index() if topic is None else catalog.help_data(None if topic == "all" else topic)
+        asked = HelpP.model_validate(params)
+        if asked.topics:
+            return catalog.help_topics(([asked.topic] if asked.topic else []) + asked.topics)
+        return (catalog.help_index() if asked.topic is None
+                else catalog.help_data(None if asked.topic == "all" else asked.topic.strip()))
     act = ACTIONS.get(name)
     if act is None:
         raise ValueError(f"Unknown action '{name}'. Actions: help, {', '.join(ACTIONS)}.")
@@ -299,15 +302,33 @@ async def run_action(ctx: Context | None, action: str, params: dict[str, Any] | 
         return _error(noted(error.payload))
     if isinstance(error, ValidationError):
         return _error(noted(_validation_text(action, error)))
+    if isinstance(error, CSIReadBackError):
+        # the edit ran and the program holds something else: same answer as not_kept_as_given (Action.execute)
+        return _error(noted({"error_type": CSIReadBackError.error_type, "applied": True, "message": str(error),
+                             "hint": error.hint or "The edit ran, so do not repeat the call as it is: compare the "
+                                                   "model with what was asked first."}))
     if isinstance(error, (CSIError, TableError)):
-        return _error(noted({"error_type": type(error).__name__, "message": str(error),
-                             "hint": getattr(error, "hint", "")}))
+        payload = {"error_type": type(error).__name__, "message": str(error), "hint": getattr(error, "hint", "")}
+        if isinstance(error, CSIApiError) and _runs_edit(action, params):
+            # a CSI call failed inside an edit: the items handled before it are in the model already
+            payload["edit_may_be_partly_applied"] = True
+            payload["note"] = ("A CSI call failed while this edit was running: what it handled before the failure "
+                               "may already be in the model. Read the model back before repeating the call.")
+        return _error(noted(payload))
     if isinstance(error, ValueError):
         return _error(noted({"error_type": "InvalidRequest", "message": str(error)}))
     log.exception("Unexpected error in %s", action, exc_info=error)
     return _error(noted({"error_type": "UnexpectedError", "message": f"{type(error).__name__}: {error}",
                          "hint": "If the program shows a dialog, close it. Inspect the model before retrying an "
                                  "edit; details are in the server log (stderr)."}))
+
+
+def _runs_edit(action: str, params: dict[str, Any] | None) -> bool:
+    """An edit action called for real (not a dry run, not edit_database_table in its read mode)."""
+    act = ACTIONS.get(action.strip())
+    if act is None or act.kind != "edit" or not isinstance(params, dict):
+        return False
+    return params.get("dry_run") is not True and params.get("mode") != "read"
 
 
 async def _on_com_thread(ctx: Context | None, action: str, params: dict[str, Any] | None,
@@ -327,6 +348,11 @@ async def _on_com_thread(ctx: Context | None, action: str, params: dict[str, Any
         if future.cancelled() and ctx is not None:
             # withdrawn by may_cancel before it started: the SDK cancels this request next and answers the client
             await anyio.sleep_forever()
+        if not future.done():
+            # cancelled by something other than may_cancel (it refuses a call that is running) while CSI works on
+            # it: the call cannot be stopped, so the next calls say so instead of running into it
+            ABANDONED[:] = [call]
+            log.warning("'%s' was cancelled while the CSI call is running; it cannot be stopped.", action)
         raise
     finally:
         CALLS.pop(key, None)

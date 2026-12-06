@@ -207,6 +207,8 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
                 if line is None:
                     await error(None, -32600, "Incomplete MCP frame")
                     continue
+                if not line.strip():
+                    continue        # a blank line between frames is not a message: nothing to answer
                 try:
                     msg = json.loads(line.decode("utf-8"), parse_constant=_invalid_constant)
                 except (ValueError, RecursionError):

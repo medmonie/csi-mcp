@@ -19,8 +19,8 @@ from pydantic import Field, model_validator
 
 import safety
 from actions import ActionFailed, DRY_RUN, SNAPSHOT, SOFTWARE, UNITS, Params, _dry, _take_snapshot, action, bridge
-from csi_bridge import COMError, CSIApiError, CSIError, CSIValidationError, Software, UnitPreset, api_call, as_list, \
-    describe_units
+from csi_bridge import COMError, CSIApiError, CSIError, CSIReadBackError, CSIValidationError, Software, UnitPreset, \
+    api_call, as_list, describe_units
 from db_edit import read_table, write_table
 from model_read import _names, _try
 
@@ -62,6 +62,17 @@ KIND_DOC = ("steel_frame | concrete_frame[[EF: | concrete_slab (strips) | compos
 KIND_OPTIONS = {"concrete_slab": "EF", "composite_beam": "EF", "shear_wall": "E", "aluminum_frame": "S",
                 "cold_formed_frame": "S", "composite_column": "EF"}
 COMBO_KINDS = (*STEEL_LIKE, "concrete_frame", "composite_column")
+# RespCombo.AddDesignDefaultCombos(steel, concrete, aluminum, cold-formed) is in all three type libraries;
+# AddDesignDefaultCombos_1 adds composite beam and composite column (SAFE 23.3, ETABS 23.3.2; not ETABS 23.2).
+DEFAULT_COMBO_FLAG = {"steel_frame": 0, "concrete_frame": 1, "aluminum_frame": 2, "cold_formed_frame": 3,
+                      "composite_beam": 4, "composite_column": 5}
+
+
+def _has_method(obj: Any, name: str) -> bool:
+    try:
+        return callable(getattr(obj, name))
+    except Exception:  # noqa: BLE001 - comtypes raises AttributeError (or a COM error) for a method the library lacks
+        return False
 
 
 def _design(sap: Any, kind: str) -> Any:
@@ -269,6 +280,11 @@ class DesignSetP(_KindP):
         "steel[[S: / aluminum / cold-formed]]: select / deselect combinations for deflection checks"))
     auto_generate_combinations: bool | None = Field(default=None, description=(
         "[[S:SAP2000: let the program generate its default design combinations (only when the designer asks)]]"))
+    add_default_combinations: bool | None = Field(default=None, description=(
+        "true: the program adds its own default design combinations for this kind (from the code and the load "
+        "patterns in the model; RespCombo.AddDesignDefaultCombos) - only when the designer asks for the program's "
+        "default combinations. Kinds: steel_frame, concrete_frame[[S:, aluminum_frame, cold_formed_frame]]"
+        "[[EF:, composite_beam, composite_column]]"))
     design_groups: dict[str, bool] | None = Field(default=None, description="steel[[S: / aluminum / cold-formed]][[EF: / composite column]]: groups selected for design")
     shell_design_request: ShellRequest | None = Field(default=None, description=(
         "concrete_shell: add or replace a design request - the area groups to design and the combinations (from "
@@ -285,9 +301,14 @@ class DesignSetP(_KindP):
     def _some(self) -> "DesignSetP":
         if not any(v is not None for v in (self.code, self.preferences, self.strength_combinations,
                                            self.deflection_combinations, self.auto_generate_combinations,
-                                           self.design_groups, self.overwrites, self.shell_design_request)):
+                                           self.add_default_combinations, self.design_groups, self.overwrites,
+                                           self.shell_design_request)):
             raise ValueError("give code, preferences, strength_combinations, deflection_combinations, "
-                             "auto_generate_combinations, design_groups, shell_design_request and / or overwrites")
+                             "auto_generate_combinations, add_default_combinations, design_groups, "
+                             "shell_design_request and / or overwrites")
+        if self.add_default_combinations and self.kind not in DEFAULT_COMBO_FLAG:
+            raise ValueError(f"add_default_combinations: the program has no default combinations call for "
+                             f"{self.kind}; kinds: {', '.join(DEFAULT_COMBO_FLAG)}")
         if self.shell_design_request is not None and self.kind != "concrete_shell":
             raise ValueError("shell_design_request is for kind concrete_shell")
         return self
@@ -326,6 +347,21 @@ def _apply_design_settings(p: "DesignSetP", sap: Any, obj: Any, before: dict[str
     if p.auto_generate_combinations is not None:
         api_call(f"{COLL[p.kind]}.SetComboAutoGenerate", obj.SetComboAutoGenerate, p.auto_generate_combinations)
         applied.append(f"auto_generate_combinations {p.auto_generate_combinations}")
+    if p.add_default_combinations:
+        combos_before = set(bridge.try_name_list(sap, ["RespCombo"])[0] or [])
+        flags = [False] * 6
+        flags[DEFAULT_COMBO_FLAG[p.kind]] = True
+        if DEFAULT_COMBO_FLAG[p.kind] < 4:
+            api_call("RespCombo.AddDesignDefaultCombos", sap.RespCombo.AddDesignDefaultCombos, *flags[:4])
+        else:
+            api_call("RespCombo.AddDesignDefaultCombos_1", sap.RespCombo.AddDesignDefaultCombos_1, *flags)
+        added = sorted(set(bridge.try_name_list(sap, ["RespCombo"])[0] or []) - combos_before)
+        applied.append(f"default design combinations for {p.kind}: {len(added)} added")
+        done["default_combinations_added"] = added
+        if not added:
+            done["default_combinations_note"] = (
+                "The program added no combination: they may exist already, or the model has no load patterns of "
+                "the types the code combines (dead, live ...).")
     for meth, sel in (("SetComboStrength", p.strength_combinations), ("SetComboDeflection", p.deflection_combinations),
                       ("SetGroup", p.design_groups)):
         for name, on in (sel or {}).items():
@@ -342,7 +378,7 @@ def _apply_design_settings(p: "DesignSetP", sap: Any, obj: Any, before: dict[str
         got = next((r for r in shell_requests(sap) if r["name"] == rq.name), None)
         if not got or sorted(got["groups"]) != sorted(rq.groups) or sorted(got["combinations"]) != sorted(
                 rq.combinations):
-            raise CSIValidationError(f"Shell design request '{rq.name}' reads back as {got}.")
+            raise CSIReadBackError(f"Shell design request '{rq.name}' reads back as {got}.")
         done["shell_design_request"] = got
     with bridge.units_scope(sap, p.units):
         if p.preferences:
@@ -358,8 +394,8 @@ def _apply_design_settings(p: "DesignSetP", sap: Any, obj: Any, before: dict[str
             _, _, back = read_table(sap, key)
             wrong = {k: back[0].get(k) for k, v in p.preferences.items() if not _same(back[0].get(k), _txt(v))}
             if wrong:
-                raise CSIValidationError(f"Preferences read back differently: {wrong}.",
-                                         hint="The program may limit or recode these values; see the table.")
+                raise CSIReadBackError(f"Preferences read back differently: {wrong}.",
+                                       hint="The program may limit or recode these values; see the table.")
         if p.overwrites:
             code = read_code(sap, p.kind)
             ts = design_tables(sap, p.kind, code, "overwrites")
@@ -412,8 +448,28 @@ def set_design_settings(p: DesignSetP) -> dict[str, Any]:
         if unknown:
             raise CSIValidationError(f"shell_design_request: groups not defined: {unknown}",
                                      hint=f"Groups: {sorted(groups)[:40]}")
-    if p.deflection_combinations and not hasattr(obj, "SetComboDeflection"):
-        raise CSIValidationError("Deflection combinations are a steel-frame setting here.")
+    if p.add_default_combinations and DEFAULT_COMBO_FLAG[p.kind] >= 4 and not _has_method(
+            sap.RespCombo, "AddDesignDefaultCombos_1"):
+        raise CSIValidationError(
+            f"This {p.software} version has no API call for default {p.kind.replace('_', ' ')} combinations "
+            "(RespCombo.AddDesignDefaultCombos_1 came with ETABS 23.3.2).",
+            hint="Define the combinations with define_combination, or generate them in the program "
+                 "(Define > Load Combinations > Add Default Design Combos).")
+    # each of these is one call on the kind's design interface; an interface without the call (e.g. concrete frame
+    # design has no SetGroup, slab design no SetCode) is refused here, before anything is written - otherwise the
+    # request stopped part-way with an AttributeError after the settings before it had been applied
+    for label, given, meth in (("code", p.code is not None and p.code != before["code"], "SetCode"),
+                               ("strength_combinations", bool(p.strength_combinations), "SetComboStrength"),
+                               ("deflection_combinations", bool(p.deflection_combinations), "SetComboDeflection"),
+                               ("design_groups", bool(p.design_groups), "SetGroup"),
+                               ("auto_generate_combinations", p.auto_generate_combinations is not None,
+                                "SetComboAutoGenerate")):
+        if given and not _has_method(obj, meth):
+            raise CSIValidationError(
+                f"{label} cannot be set for {p.kind.replace('_', ' ')} design in {p.software}: its API "
+                f"({COLL[p.kind]}) has no {meth}.",
+                hint="Leave it out; get_design_settings shows what this design kind holds, and its preferences / "
+                     "overwrites tables carry the settings that have no call of their own.")
     pref_key = before.get("preferences_table")
     if p.preferences:
         if not pref_key:
@@ -428,6 +484,7 @@ def set_design_settings(p: DesignSetP) -> dict[str, Any]:
             "preferences": p.preferences, "strength_combinations": p.strength_combinations,
             "deflection_combinations": p.deflection_combinations, "design_groups": p.design_groups,
             "overwrites": len(p.overwrites or []), "auto_generate_combinations": p.auto_generate_combinations,
+            "add_default_combinations": p.add_default_combinations,
             **({"shell_design_request": p.shell_design_request.model_dump()} if p.shell_design_request else {})}
     if p.dry_run:
         return _dry(plan, preferences_table=pref_key)
@@ -440,7 +497,8 @@ def set_design_settings(p: DesignSetP) -> dict[str, Any]:
         if not applied:
             raise                # nothing changed yet: the plain error is the whole story
         raise ActionFailed({"message": f"set_design_settings stopped part-way: {exc}",
-                            "error_type": type(exc).__name__, "hint": getattr(exc, "hint", ""),
+                            "error_type": getattr(exc, "error_type", type(exc).__name__),
+                            "hint": getattr(exc, "hint", ""),
                             "applied_before_failure": applied, "done": done,
                             "settings_now": _safe_settings(sap, p)}) from exc
     after = read_settings(sap, p.software, p.kind, p.units)
@@ -452,8 +510,8 @@ def set_design_settings(p: DesignSetP) -> dict[str, Any]:
         for label, sel in (("strength", p.strength_combinations), ("deflection", p.deflection_combinations)):
             for name, on in (sel or {}).items():
                 if (name in after["combinations"].get(label, [])) != bool(on):
-                    raise CSIValidationError(f"{label} combination '{name}' reads back as "
-                                             f"{'selected' if not on else 'not selected'}.")
+                    raise CSIReadBackError(f"{label} combination '{name}' reads back as "
+                                           f"{'selected' if not on else 'not selected'}.")
     return {**plan, "done": done, "settings_now": after, **extra, **({"snapshot": snap} if snap else {})}
 
 

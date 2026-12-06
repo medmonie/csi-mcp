@@ -15,7 +15,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import Params, _dry, action, bridge
-from csi_bridge import CSIValidationError, api_call, describe_units
+from csi_bridge import CSIReadBackError, CSIValidationError, api_call, describe_units
 from model_read import _try
 from modelling import _start_edit
 from objects import _EditP
@@ -54,7 +54,7 @@ def define_tendon_property(p: TendonPropP) -> dict[str, Any]:
     back = {"material": str(o[0]), "strand_area": float(o[2]),
             "modelling": {1: "loads", 2: "elements"}.get(int(o[1]), str(o[1]))}
     if back["material"] != p.material or abs(back["strand_area"] - p.strand_area) > 1e-9 * max(1, p.strand_area):
-        raise CSIValidationError(f"Read back differs: {back}")
+        raise CSIReadBackError(f"Read back differs: {back}")
     return {**plan, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 
@@ -154,7 +154,7 @@ def create_strips(p: StripsP) -> dict[str, Any]:
     got = {r["Name"]: r for r in back if r.get("Name") in names}
     missing = [n for n in names if n not in got]
     if missing:
-        raise CSIValidationError(f"Strips not in the table after the write: {missing}")
+        raise CSIReadBackError(f"Strips not in the table after the write: {missing}")
     out = [{"name": n, "layer": got[n].get("Layer"), "width_left": float(got[n].get("WStartLeft") or 0),
             "width_right": float(got[n].get("WStartRight") or 0), "design_type": dback.get(n)} for n in names]
     return {**plan, "z": z, "read_back": out, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
@@ -301,7 +301,7 @@ def create_tendons(p: TendonsP) -> dict[str, Any]:
                     "losses": {k: v for k, v in lb.get(t.name, {}).items() if v not in ("", None) and k != "Name"},
                     "geometry": geo.get(t.name)})
     if problems:
-        raise CSIValidationError(f"Tendons not read back: {problems}")
+        raise CSIReadBackError(f"Tendons not read back: {problems}")
     return {**plan, "z": z, "read_back": out, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 

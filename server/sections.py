@@ -19,9 +19,9 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import Params, _dry, action, bridge
-from csi_bridge import CSIValidationError, api_call, as_list, describe_units
+from csi_bridge import CSIReadBackError, CSIValidationError, api_call, as_list, describe_units
 from db_edit import read_table, write_tables
-from model_read import _try
+from model_read import _inv, _try
 from modelling import _start_edit
 from objects import _EditP
 
@@ -34,14 +34,6 @@ SD_TYPES = {1: "i_section", 2: "channel", 3: "tee", 4: "angle", 5: "double_angle
             301: "rebar_single", 302: "rebar_line", 303: "rebar_rectangle", 304: "rebar_circle", 401: "reference_line",
             402: "reference_circle"}
 PROPS = ("area", "as2", "as3", "torsion", "i22", "i33", "s22", "s33", "z22", "z33", "r22", "r33")
-
-
-def _inv(d: dict[str, int], v: Any) -> Any:
-    r = {b: a for a, b in d.items()}
-    try:
-        return r.get(int(v), v)
-    except (TypeError, ValueError):
-        return v
 
 
 def _f(v: Any) -> float:
@@ -122,7 +114,7 @@ def define_nonprismatic_section(p: NonPrismaticP) -> dict[str, Any]:
                  [EI_VAR[s.ei22] for s in seg], -1, "", "")
         back = read_nonprismatic(sap, p.name)
     if not back or len(back) != len(seg):
-        raise CSIValidationError(f"The program did not keep the segments of '{p.name}'.", hint=f"Read back: {back}")
+        raise CSIReadBackError(f"The program did not keep the segments of '{p.name}'.", hint=f"Read back: {back}")
     diff = []
     for i, (s, b) in enumerate(zip(seg, back), 1):
         for k, v in s.model_dump().items():

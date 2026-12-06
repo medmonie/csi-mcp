@@ -86,11 +86,16 @@ def literal_cells(workbook):
                     cell.data_type = "s"
 
 
-def export_frame(df: Any, stem: str, fmt: str, folder: Path | None = None) -> Path:
-    """Write a DataFrame as CSV (UTF-8 with BOM, opens cleanly in Excel), XLSX (openpyxl) or JSON records."""
+def export_frame(df: Any, stem: str, fmt: str, folder: Path | None = None, auto: bool = False) -> Path:
+    """Write a DataFrame as CSV (UTF-8 with BOM, opens cleanly in Excel), XLSX (openpyxl) or JSON records.
+    auto: nobody asked for this file (an answer was cut to max_rows): it is named ..._auto_<time> and removed again
+    after CSI_MCP_KEEP_EXPORT_DAYS (prune_exports)."""
+    own = folder is None
     folder = folder or (output_root() / "exports")
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{safe_stem(stem)}_{stamp()}.{fmt}"
+    if own:
+        prune_exports(folder)
+    path = folder / f"{safe_stem(stem)}{'_auto' if auto else ''}_{stamp()}.{fmt}"
     with staged_file(path) as tmp:
         if fmt == "csv":
             df.map(_csv_text).rename(columns=_csv_text).to_csv(tmp, index=False, encoding="utf-8-sig")
@@ -108,6 +113,80 @@ def export_frame(df: Any, stem: str, fmt: str, folder: Path | None = None) -> Pa
     return path
 
 
+# --------------------------------------------------------------------------- retention (audit 5 Dec, L13)
+# What the server writes by itself must not grow without limit. Only files it named itself are ever removed:
+#   change_log.jsonl      rotated at MAX_LOG_BYTES to change_log.1.jsonl ... .5.jsonl (the oldest is dropped)
+#   exports\               the AUTOMATIC table exports (written because an answer was cut to max_rows; named
+#                         <table>_auto_<time>.csv) older than CSI_MCP_KEEP_EXPORT_DAYS (default 30; 0 = keep
+#                         all); an export that was asked for (export: csv / xlsx / json,
+#                         export_tables_to_excel) stays
+#   _csi_mcp_snapshots\   the newest CSI_MCP_KEEP_SNAPSHOTS copies per model are kept (default 20; 0 = keep all)
+# Reports and files written to an output_path the user gave are never touched.
+MAX_LOG_BYTES = 10 << 20
+LOG_GENERATIONS = 5
+_AUTO_EXPORT = re.compile(r"_auto_\d{8}-\d{6}-\d{6}(?:_\d+)?\.(?:csv|json|xlsx)$")
+_pruned_exports = False
+
+
+def _keep(name: str, default: int) -> int:
+    try:
+        return max(0, int(os.environ.get(name, default)))
+    except ValueError:
+        return default
+
+
+def _rotate_log(path: Path) -> None:
+    if not path.is_file() or path.stat().st_size < MAX_LOG_BYTES:
+        return
+    for n in range(LOG_GENERATIONS, 0, -1):
+        older = path.with_name(f"{path.stem}.{n}{path.suffix}")
+        newer = path if n == 1 else path.with_name(f"{path.stem}.{n - 1}{path.suffix}")
+        if newer.is_file():
+            os.replace(newer, older)
+
+
+def prune_exports(folder: Path) -> int:
+    """Remove this server's automatic exports older than the limit; once per process. Returns files removed."""
+    global _pruned_exports
+    days = _keep("CSI_MCP_KEEP_EXPORT_DAYS", 30)
+    if _pruned_exports or not days:
+        return 0
+    _pruned_exports = True
+    limit, removed = dt.datetime.now().timestamp() - days * 86400, 0
+    try:
+        for f in folder.iterdir():
+            if f.is_file() and not f.is_symlink() and _AUTO_EXPORT.search(f.name) and f.stat().st_mtime < limit:
+                try:
+                    f.unlink()
+                    removed += 1
+                except OSError:
+                    continue          # open in Excel: left for the next start
+    except OSError as exc:
+        log.warning("exports not pruned: %s", exc)
+    if removed:
+        log.info("removed %d automatic exports older than %d days from %s", removed, days, folder)
+    return removed
+
+
+def prune_snapshots(folder: Path, stem: str, suffix: str) -> list[str]:
+    """Keep the newest snapshots of one model; returns the names removed (oldest first)."""
+    keep = _keep("CSI_MCP_KEEP_SNAPSHOTS", 20)
+    if not keep:
+        return []
+    own = re.compile(re.escape(stem) + r"_(\d{8}-\d{6}-\d{6})(?:_[A-Za-z0-9._-]{1,40})?" + re.escape(suffix) + "$", re.I)
+    # oldest first by the time in the name: the copies carry the model file's own modification time
+    files = sorted((f for f in folder.iterdir() if f.is_file() and not f.is_symlink() and own.fullmatch(f.name)),
+                   key=lambda f: own.fullmatch(f.name).group(1))
+    removed = []
+    for f in files[:-keep]:
+        try:
+            f.unlink()
+            removed.append(f.name)
+        except OSError:
+            continue
+    return removed
+
+
 def log_change(entry: dict[str, Any]) -> None:
     """Append one JSON line to the change log; never raises (logging must not break an edit)."""
     try:
@@ -119,7 +198,9 @@ def log_change(entry: dict[str, Any]) -> None:
                 if len(as_text) > MAX_LOG_LINE // 4:
                     line[part] = {"shortened": True, "characters": len(as_text), "start": as_text[:MAX_LOG_LINE // 4]}
             text = json.dumps(line, ensure_ascii=False, default=str)
-        with (output_root() / "change_log.jsonl").open("a", encoding="utf-8") as fh:
+        path = output_root() / "change_log.jsonl"
+        _rotate_log(path)
+        with path.open("a", encoding="utf-8") as fh:
             fh.write(text + "\n")
     except Exception as exc:  # noqa: BLE001
         log.warning("change log not written: %s", exc)
@@ -137,8 +218,16 @@ def snapshot_file(model_path: str, label: str = "") -> dict[str, Any]:
     with staged_file(dest) as tmp:
         shutil.copy2(src, tmp)
     saved = dt.datetime.fromtimestamp(src.stat().st_mtime).isoformat(timespec="seconds")
-    return {"snapshot": str(dest), "model_file": str(src), "model_last_saved": saved,
-            "note": "The snapshot is the model as last saved; changes not yet saved in the program are not in it."}
+    out = {"snapshot": str(dest), "model_file": str(src), "model_last_saved": saved,
+           "note": "The snapshot is the model as last saved; changes not yet saved in the program are not in it."}
+    try:
+        dropped = prune_snapshots(folder, src.stem, src.suffix)
+    except OSError as exc:
+        log.warning("old snapshots not pruned: %s", exc)
+        dropped = []
+    if dropped:
+        out["older_snapshots_removed"] = len(dropped)
+    return out
 
 
 # --------------------------------------------------------------------------- output paths (audit M4, 0.22.3)
@@ -204,6 +293,13 @@ def output_target(text: str | None, suffix: str, overwrite: bool, default_folder
     if _under(path, _env_dirs(_NEVER)) and not _under(path, [output_root().resolve(), *_env_dirs(("TEMP", "TMP"))]):
         raise _err(error, f"{path.parent} is a system or application-data folder; exports are not written there.",
                    "Choose a project folder, Documents or Desktop.")
+    if _hidden_home(path):
+        raise _err(error, f"{path.parent} is a hidden folder of the user profile (e.g. .claude, .ssh); exports are "
+                   "not written there.", "Choose a project folder, Documents or Desktop.")
+    if path.name.startswith(".") and _same_dir(path.parent, Path.home()):
+        raise _err(error, f"{path.name} would be a hidden file in the user profile folder, where tools keep their "
+                   "settings (e.g. .claude.json); exports are not written there.",
+                   "Choose a project folder, Documents or Desktop, or a name that does not start with a dot.")
     if path.exists():
         if not overwrite:
             raise _err(error, f"{path} exists.", "Give another output_path, or overwrite: true.")
@@ -212,6 +308,23 @@ def output_target(text: str | None, suffix: str, overwrite: bool, default_folder
                        f"Desktop or a folder in CSI_MCP_OUTPUT_DIRS; {path} is outside them.",
                        "Give a new file name, or ask the user to add the folder to CSI_MCP_OUTPUT_DIRS.")
     return path
+
+
+def _hidden_home(path: Path) -> bool:
+    """A folder under the user profile whose name starts with a dot (.claude, .codex, .ssh ...): tool and
+    credential settings, never an export destination (audit L4)."""
+    try:
+        rel = path.resolve().relative_to(Path.home().resolve())
+    except ValueError:
+        return False
+    return any(part.startswith(".") for part in rel.parts[:-1])
+
+
+def _same_dir(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return False
 
 
 def _err(error: type[Exception], message: str, hint: str) -> Exception:

@@ -13,10 +13,10 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import Params, _dry, _refresh_view, action, bridge
-from csi_bridge import CSIError, CSIValidationError, api_call, as_list, describe_units
+from csi_bridge import CSIError, CSIReadBackError, CSIValidationError, api_call, as_list, describe_units
 from model_read import _names, _try
 from modelling import _start_edit, _targets
-from objects import MAX, _EditP
+from objects import MAX, _EditNoUnitsP, _EditP
 
 # --------------------------------------------------------------------------- stories (ETABS)
 
@@ -80,7 +80,7 @@ def define_stories(p: StoriesP) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- diaphragms
 
-class DiaphragmP(_EditP):
+class DiaphragmP(_EditNoUnitsP):
     name: str = Field(min_length=1, description="diaphragm name")
     semi_rigid: bool = Field(default=False, description="false: rigid (default) | true: semi-rigid")
     points: list[str] = Field(default=[], max_length=MAX, description="points to assign it to")
@@ -121,7 +121,7 @@ def _sap_diaphragm(p: DiaphragmP) -> dict[str, Any]:
         got[j] = [str(c) for c in (o[2] if len(o) > 2 else [])]
     wrong = {j: c for j, c in got.items() if p.name not in c}
     if wrong:
-        raise CSIValidationError(f"Joints read back without the diaphragm: {dict(list(wrong.items())[:20])}")
+        raise CSIReadBackError(f"Joints read back without the diaphragm: {dict(list(wrong.items())[:20])}")
     return {**plan, "read_back": {"axis": {1: "X", 2: "Y", 3: "Z"}.get(int(ax[0]), ax[0]),
                                   "joints_with_diaphragm": len(got)},
             "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
@@ -155,19 +155,19 @@ def define_diaphragm(p: DiaphragmP) -> dict[str, Any]:
         api_call(f"AreaObj.SetDiaphragm('{n}')", sap.AreaObj.SetDiaphragm, n, p.name)
     back = api_call("Diaphragm.GetDiaphragm", sap.Diaphragm.GetDiaphragm, p.name)
     if bool(back[0]) != p.semi_rigid:
-        raise CSIValidationError(f"Diaphragm '{p.name}' reads back as {'semi-rigid' if back[0] else 'rigid'}.")
+        raise CSIReadBackError(f"Diaphragm '{p.name}' reads back as {'semi-rigid' if back[0] else 'rigid'}.")
     pa = {n: str((_try(sap, "PointObj.GetDiaphragm", n) or ["", ""])[1]).strip() for n in pts[:200]}
     aa = {n: str((_try(sap, "AreaObj.GetDiaphragm", n) or [""])[0]).strip() for n in ars[:200]}
     wrong = {n: v for n, v in {**pa, **aa}.items() if v != p.name}
     if wrong:
-        raise CSIValidationError(f"Objects read back with another diaphragm: {wrong}")
+        raise CSIReadBackError(f"Objects read back with another diaphragm: {wrong}")
     return {**plan, "read_back": {"semi_rigid": bool(back[0]), "points": pa, "areas": aa},
             "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 
 # --------------------------------------------------------------------------- piers and spandrels (ETABS)
 
-class PierSpandrelP(_EditP):
+class PierSpandrelP(_EditNoUnitsP):
     kind: Literal["pier", "spandrel"] = Field(description="pier | spandrel")
     label: str = Field(min_length=1, description="the label (made if it does not exist)")
     areas: list[str] = Field(default=[], max_length=MAX, description="wall / spandrel areas")
@@ -210,7 +210,7 @@ def assign_pier_spandrel(p: PierSpandrelP) -> dict[str, Any]:
             back[n] = str(g[0]) if g else None
     wrong = {n: v for n, v in back.items() if v != p.label}
     if wrong:
-        raise CSIValidationError(f"Objects read back with another {p.kind} label: {wrong}")
+        raise CSIReadBackError(f"Objects read back with another {p.kind} label: {wrong}")
     return {**plan, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 
@@ -304,7 +304,7 @@ def _etabs_story_range(sap: Any, p: Any, key: str = "Load Pattern Definitions - 
     _, _, rows = db_edit.read_table(sap, key)
     got = next((r for r in rows if r.get("Name") == p.load_pattern), {})
     if (got.get("TopStory"), got.get("BotStory")) != (top, bot):
-        raise CSIValidationError(f"Story range reads back as {got.get('TopStory')} - {got.get('BotStory')}.")
+        raise CSIReadBackError(f"Story range reads back as {got.get('TopStory')} - {got.get('BotStory')}.")
     return {"top": top, "bottom": bot, **({"defaulted": "top story = highest, bottom = Base (the program's offer "
                                                        "for a new load)"} if not (p.top_story and p.bottom_story)
                                          else {})}
@@ -361,7 +361,7 @@ def set_auto_seismic(p: SeismicP) -> dict[str, Any]:
         stories = _etabs_story_range(sap, p) if p.software == "ETABS" else None
         back = read_asce716(sap, p.load_pattern)
     if not back:
-        raise CSIValidationError("The automatic seismic parameters could not be read back.")
+        raise CSIReadBackError("The automatic seismic parameters could not be read back.")
     if stories:
         back["stories"] = stories
     mism = {k: back.get(k) for k, v in (("R", p.R), ("importance", p.importance), ("Ss", p.Ss), ("S1", p.S1))
@@ -371,7 +371,7 @@ def set_auto_seismic(p: SeismicP) -> dict[str, Any]:
     if back.get("code") not in (None, "", p.code):
         mism["code"] = back["code"]
     if mism:
-        raise CSIValidationError(f"Read back differs: {mism}")
+        raise CSIReadBackError(f"Read back differs: {mism}")
     return {**plan, "read_back": back, "note": "Fa / Fv in read_back are the program's site coefficients for the "
             "site class.", "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
@@ -529,7 +529,7 @@ def set_auto_wind(p: WindP) -> dict[str, Any]:
             db_edit.write_table(sap, WIND_KEY_E, version, fields, rows)
         back = read_asce716_wind(sap, p.software, p.load_pattern)
     if not back:
-        raise CSIValidationError("The automatic wind parameters could not be read back.")
+        raise CSIReadBackError("The automatic wind parameters could not be read back.")
     mism: dict[str, Any] = {}
     if back.get("code") not in ("ASCE7-16", "ASCE 7-16"):
         mism["code"] = back.get("code")
@@ -546,7 +546,7 @@ def set_auto_wind(p: WindP) -> dict[str, Any]:
         if back.get("ExpType") != p.exposure_category:
             mism["ExpType"] = back.get("ExpType")
     if mism:
-        raise CSIValidationError(f"Read back differs: {mism}")
+        raise CSIReadBackError(f"Read back differs: {mism}")
     how = ("SAP2000 takes the pressure at each diaphragm's elevation over its tributary height, the lowest "
            "diaphragm down to the bottom of the load (measured)" if p.software == "SAP2000" else
            "ETABS integrates the pressure over the height and gives each storey's load to the levels below and above "
@@ -638,7 +638,7 @@ def set_wind_user_loads(p: WindUserP) -> dict[str, Any]:
                             ("fx", "fy", "mz", "x", "y")):
             bad.append(b)
     if bad or len(back) != len(p.loads):
-        raise CSIValidationError(f"Read back differs ({len(back)} loads read back): {bad[:10]}")
+        raise CSIReadBackError(f"Read back differs ({len(back)} loads read back): {bad[:10]}")
     return {**plan, "read_back": {"code": str(code[0]) if code else None, "loads": back},
             "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
@@ -725,7 +725,7 @@ def set_seismic_coefficient(p: CoeffP) -> dict[str, Any]:
             _, _, rows2 = db_edit.read_table(sap, UC_KEY)
             r = next((x for x in rows2 if x.get("Name") == p.load_pattern), None)
             if not r:
-                raise CSIValidationError(f"'{UC_KEY}' has no row for '{p.load_pattern}' after the write.")
+                raise CSIReadBackError(f"'{UC_KEY}' has no row for '{p.load_pattern}' after the write.")
             back = {k: r.get(k) for k in fields if k != "GUID"}
             back["C"], back["K"] = float(r["C"]), float(r["K"])
             back.update(stories_defaulted=None if (p.top_story and p.bottom_story) else
@@ -733,7 +733,7 @@ def set_seismic_coefficient(p: CoeffP) -> dict[str, Any]:
         code = _try(sap, "LoadPatterns.GetAutoSeismicCode", p.load_pattern)
     back["code"] = str(code[0]) if code else None
     if not (_close_rel(back["C"], p.C) and _close_rel(back["K"], p.K)):
-        raise CSIValidationError(f"Read back differs: C {back['C']}, K {back['K']}.")
+        raise CSIReadBackError(f"Read back differs: C {back['C']}, K {back['K']}.")
     return {**plan, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 
@@ -861,10 +861,6 @@ def _etabs_u3_fix(sap: Any, sw: str, name: str, out: dict[str, Any]) -> None:
             out["u3_from_table"] = True
 
 
-def _close(a: float, b: float) -> bool:
-    return abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
-
-
 @action("define_link_property", "Create or change a link property: linear (spring stiffness and damping per direction "
         "U1-R3 in the link's local axes, rigid directions, the rest free) or nonlinear gap / hook (stiffness and "
         "opening) or multi-linear elastic (force-deformation points) in chosen directions - nonlinear behaviour acts in "
@@ -905,16 +901,16 @@ def define_link_property(p: LinkPropP) -> dict[str, Any]:
                              [float(q[1]) for q in pts], [float(q[0]) for q in pts])
         back = read_link_prop(sap, p.name, p.software)
     bad = not back or back.get("type") != p.type or sorted(back.get("fixed", [])) != sorted(p.fixed) \
-        or any(not _close(back["stiffness"].get(d, 0), v) for d, v in p.stiffness.items())
+        or any(not _close_rel(back["stiffness"].get(d, 0), v) for d, v in p.stiffness.items())
     if not bad and p.type in ("gap", "hook"):
-        bad = any(not (_close(back["nonlinear"].get(d, {}).get("stiffness", -1), v.stiffness or 0)
-                       and _close(back["nonlinear"].get(d, {}).get("opening", -1), v.opening or 0))
+        bad = any(not (_close_rel(back["nonlinear"].get(d, {}).get("stiffness", -1), v.stiffness or 0)
+                       and _close_rel(back["nonlinear"].get(d, {}).get("opening", -1), v.opening or 0))
                   for d, v in p.nonlinear.items())
     if not bad and p.type == "multilinear_elastic":
         bad = any(len(back["nonlinear"].get(d, {}).get("points", [])) != len(v.points or [])
                   for d, v in p.nonlinear.items())
     if bad:
-        raise CSIValidationError(f"Link property '{p.name}' reads back as {back}.")
+        raise CSIReadBackError(f"Link property '{p.name}' reads back as {back}.")
     return {**plan, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 
@@ -924,7 +920,7 @@ class NewLink(Params):
     name: str = Field(default="", description="name for the link")
 
 
-class LinksP(_EditP):
+class LinksP(_EditNoUnitsP):
     property: str = Field(description="an existing link property")
     links: list[NewLink] = Field(min_length=1, max_length=MAX, description="links to add")
 
@@ -964,6 +960,6 @@ def create_links(p: LinksP) -> dict[str, Any]:
         if single and str(g[0]) != lk.point1:
             raise CSIValidationError(f"Link {name} was placed at point {g[0]}, not {lk.point1}.")
         if str(pr[0]) != p.property:
-            raise CSIValidationError(f"Link {name} reads back with property {pr[0]}.")
+            raise CSIReadBackError(f"Link {name} reads back with property {pr[0]}.")
     _refresh_view(sap)
     return {**plan, "created": made, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}

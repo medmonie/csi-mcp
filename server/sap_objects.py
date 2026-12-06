@@ -13,10 +13,10 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import Params, _dry, _refresh_view, action, bridge
-from csi_bridge import CSIValidationError, api_call, as_list, describe_units
+from csi_bridge import CSIReadBackError, CSIValidationError, api_call, as_list, describe_units
 from model_read import _try
 from modelling import _start_edit
-from objects import _EditP
+from objects import _EditNoUnitsP, _EditP
 
 MAX = 2000
 
@@ -82,7 +82,7 @@ def define_cable_property(p: CablePropP) -> dict[str, Any]:
         o = api_call("PropCable.GetProp", sap.PropCable.GetProp, p.name, "", 0.0, 0, "", "")
     back = {"material": str(o[0]), "area": float(o[1])}
     if back["material"] != p.material or abs(back["area"] - p.area) > 1e-9 * p.area:
-        raise CSIValidationError(f"Read back differs: {back}")
+        raise CSIReadBackError(f"Read back differs: {back}")
     return {**plan, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 
@@ -166,7 +166,7 @@ def create_cables(p: CablesP) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- solids
 
-class SolidPropP(_EditP):
+class SolidPropP(_EditNoUnitsP):
     name: str = Field(min_length=1, description="solid property name")
     material: str = Field(description="an existing material")
     replace: bool = Field(default=False, description="change an existing property")
@@ -186,7 +186,7 @@ def define_solid_property(p: SolidPropP) -> dict[str, Any]:
     o = api_call("PropSolid.GetProp", sap.PropSolid.GetProp, p.name, "", 0.0, 0.0, 0.0, False, 0, "", "")
     back = {"material": str(o[0]), "material_angles": [float(o[1]), float(o[2]), float(o[3])]}
     if back["material"] != p.material:
-        raise CSIValidationError(f"Read back differs: {back}")
+        raise CSIReadBackError(f"Read back differs: {back}")
     return {**plan, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 

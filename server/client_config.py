@@ -60,9 +60,20 @@ def claude_files() -> list[Path]:
     return files
 
 
+KEEP_BACKUPS = 5     # newest backups kept per settings file (each install / uninstall adds one)
+
+
 def _backup(path: Path) -> None:
-    if path.exists():
-        path.with_name(path.name + ".bak-" + uuid.uuid4().hex).write_bytes(path.read_bytes())
+    if not path.exists():
+        return
+    path.with_name(path.name + ".bak-" + uuid.uuid4().hex).write_bytes(path.read_bytes())
+    try:
+        old = sorted(path.parent.glob(path.name + ".bak-*"), key=lambda f: f.stat().st_mtime)[:-KEEP_BACKUPS]
+        for f in old:
+            if f.is_file() and not f.is_symlink():
+                f.unlink()
+    except OSError:
+        pass                # tidying up must never stop an install
 
 
 def _claude(path: Path, entry: dict[str, Any] | None) -> str:

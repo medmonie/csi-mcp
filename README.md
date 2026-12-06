@@ -16,7 +16,7 @@ program**, each with one tool named after it: **`etabs(action, params)`, `sap200
 | ETABS | 23.2.0 | OK | OK |
 | SAFE | 23.3.2 | OK | OK |
 
-Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.32.0
+Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.33.0
 (roadmap Phases 0-2 with V1 verification: 238 / 238 values match CSI's published results: foundation, full model read, results depth; report stages R1-R3; Phase 3 first batch:
 area mesh, joint patterns, area loads; 0.7.0: one server per program; 0.8.0: definitions - materials, sections,
 springs, patterns, cases, combinations, mass source; 0.9.0: objects - points, frames, areas, their assignments,
@@ -111,6 +111,11 @@ in ETABS / SAFE; piers and spandrels in ETABS). `software` is filled in; another
 its tool; an option the program's API does not have is refused with the nearest alternative. Parameter lists:
 [docs/ACTIONS.md](docs/ACTIONS.md) (one generated page per program), or `action='help'`.
 
+The tool description names every action with one line and carries no parameters (about 14,000 - 18,000 characters
+per edition; it is read in every conversation). `help` with `topic` (one action) or `topics` (up to 10) returns the
+full summary and every parameter, including the fields of object parameters; `help` alone lists the actions with
+their full summaries.
+
 `server.py` without `--program` serves all three programs in one tool `csi` with `params.software` (development and
 offline tests only; `CSI_MCP_PROGRAMS` limits it); it is not packaged.
 
@@ -166,6 +171,15 @@ A custom `output_path` may create a new file anywhere except system and applicat
 existing file (`overwrite: true`) only in the output folder, the model's folder, Documents, Desktop or a folder listed
 in `CSI_MCP_OUTPUT_DIRS` (`;`-separated, in the server's environment).
 
+What the server writes by itself is kept in bounds; a file you asked for is never removed:
+
+- `change_log.jsonl` is rotated at 10 MB to `change_log.1.jsonl` ... `change_log.5.jsonl`.
+- Automatic table exports (written because an answer was cut to `max_rows`; named `<table>_auto_<time>.csv`) are
+  removed after `CSI_MCP_KEEP_EXPORT_DAYS` days (default 30; `0` keeps all). Exports made with `export: csv | xlsx |
+  json`, `export_tables_to_excel`, reports and anything at an `output_path` stay.
+- `_csi_mcp_snapshots` keeps the newest `CSI_MCP_KEEP_SNAPSHOTS` copies of each model (default 20; `0` keeps all).
+- The installer keeps the newest 5 `.bak-...` copies of each client settings file.
+
 `CSI_MCP_BUSY_AFTER` (default 120 s) / `CSI_MCP_BUSY_AFTER_LONG` (default 1800 s, analysis, design, reports): once
 the call the program is working on is older than this, new calls answer `Busy` at once - usually a dialog in the
 program is waiting to be closed.
@@ -181,8 +195,10 @@ program is waiting to be closed.
 - **Change log.** Every edit that runs adds one line to `change_log.jsonl`: time, action, program, model file,
   parameters, ok / failed and the outcome.
 
-- **Units on every call.** Actions take `units` (default `kN_m_C`), set them, work, and put the user's display units
-  back (checked live: ETABS left in N_mm_C stays N_mm_C). Only `set_units` changes units on purpose.
+- **Units on every call.** Actions that read or write lengths, forces or temperatures take `units` (default
+  `kN_m_C`), set them, work, and put the user's display units back (checked live: ETABS left in N_mm_C stays
+  N_mm_C). Actions without such values (patterns, combinations, groups, labels, angles ...) take no `units`. Only
+  `set_units` changes units on purpose.
 - **No silent unlocking.** A model with results is locked; changing it returns `confirmation_required` unless the call
   carries `allow_unlock: true`, which the tool description reserves for when the user has agreed (results are deleted).
 - **Every return code is checked**, and load assignment reports success or failure per object. ETABS and SAFE return

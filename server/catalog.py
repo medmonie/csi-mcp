@@ -6,13 +6,13 @@ the code. docs/ACTIONS.md is generated from this file (tools/gen_docs.py).
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Literal, get_args, get_origin
 
 import edition
 import programs
 from actions import ACTIONS, Action
 
-SERVER_VERSION = "0.32.0"
+SERVER_VERSION = "0.33.0"
 
 UNITS_NOTE = (
     "UNITS: every action that reads or writes numbers takes params.units (default kN_m_C = kN, m, C; also Ton_m_C, "
@@ -46,8 +46,8 @@ def software_note() -> str:
 
 SAFETY_NOTE = (
     "SAFETY AND OUTPUT: every edit action that changes the model or its files takes dry_run: true (checks "
-    "everything, reports what it would do, changes nothing; select_objects only changes the on-screen selection and "
-    "has none) - use it to show the user the plan before a change they have not seen. Modelling edits and "
+    "everything, reports what it would do, changes nothing; for select_objects it leaves the on-screen selection as "
+    "it is) - use it to show the user the plan before a change they have not seen. Modelling edits and "
     "run_analysis take snapshot: true (copy of the model file as last saved, first). Every edit that runs is logged "
     "in Documents\\CsiMcp\\change_log.jsonl. Big tables go to a CSV in Documents\\CsiMcp\\exports (export_path); "
     "reports go to Documents\\CsiMcp\\reports unless output_path is given. An output_path may replace an existing "
@@ -57,10 +57,6 @@ SAFETY_NOTE = (
 
 GROUP_ORDER = ("Session", "Model", "Model reading", "Definitions", "Objects", "Modelling", "Geometry", "Bulk editing",
                "Analysis", "Results", "Design", "Output")
-
-
-def _required(model: type, field: str) -> bool:
-    return model.model_fields[field].is_required()
 
 
 _MARK = re.compile(r"\[\[([ESF]+): ?(.*?)\]\]", re.S)
@@ -124,12 +120,22 @@ def available(a: Action) -> tuple[str, ...]:
     return tuple(p for p in programs.expand(a.programs) if p in programs.enabled())
 
 
-def signature(a: Action) -> str:
-    names = [f if _required(a.params, f) else f + "?" for f in _fields(a)]
+BRIEF = 100     # characters of an action's summary shown in the tool description
+
+
+def brief(a: Action) -> str:
+    """One line for the tool description: the action, the programs that have it (development server) and the first
+    sentence of its summary, cut to BRIEF characters. Parameters and the full summary are in `help` (audit M4 of 30
+    Nov: with every signature and summary the description was 37,000 - 48,000 characters per edition, read in every
+    conversation)."""
     progs = available(a)
     tag = f" [{', '.join(progs)}]" if progs != programs.enabled() else ""
-    summary = render(a.summary)
-    return f"- {a.name}({', '.join(names)}){tag}: {summary}" if names else f"- {a.name}{tag}: {summary}"
+    summary = render(a.summary).strip()
+    end = re.search(r"(?<=[a-z0-9)\]'])\. ", summary)
+    text = summary[:end.start()] if end else summary.rstrip(".")
+    if len(text) > BRIEF:
+        text = text[:BRIEF].rsplit(" ", 1)[0].rstrip(",;:(") + " ..."
+    return f"- {a.name}{tag}: {text}"
 
 
 def param_help(a: Action) -> dict[str, Any]:
@@ -150,7 +156,50 @@ def param_help(a: Action) -> dict[str, Any]:
         if enum:
             only = a.options.get(name, {})
             entry["one_of"] = [v for v in enum if v not in only or _shown(only[v])]
+        inner = _object_fields(field.annotation)
+        if inner:
+            entry["fields"] = inner      # an object (or a list of objects): what each one holds
         out[name] = entry
+    return out
+
+
+def _object_fields(annotation: Any, depth: int = 0) -> dict[str, Any]:
+    """The fields of the parameter models inside an annotation (`list[NewPoint]`, `Releases | None` ...), each with
+    required / description / default / allowed values, and its own objects in turn. Without this `help` showed
+    "points: points to add" and nothing about xyz / name: the shape was learnt from validation errors."""
+    out: dict[str, Any] = {}
+    if depth > 4:
+        return out
+    for model in _models(annotation):
+        for name, field in model.model_fields.items():
+            entry: dict[str, Any] = {"required": field.is_required(), "description": render(field.description or "")}
+            if not field.is_required():
+                entry["default"] = field.get_default(call_default_factory=True)
+            enum = _literals(field.annotation)
+            if enum:
+                entry["one_of"] = enum
+            inner = _object_fields(field.annotation, depth + 1)
+            if inner:
+                entry["fields"] = inner
+            out.setdefault(name, entry)
+    return out
+
+
+def _models(annotation: Any) -> list[type]:
+    from pydantic import BaseModel
+    found = [annotation] if isinstance(annotation, type) and issubclass(annotation, BaseModel) else []
+    for arg in get_args(annotation):
+        found += [m for m in _models(arg) if m not in found]
+    return found
+
+
+def _literals(annotation: Any) -> list[Any]:
+    if get_origin(annotation) is Literal:
+        return list(get_args(annotation))
+    out: list[Any] = []
+    for arg in get_args(annotation):
+        if not (isinstance(arg, type) and hasattr(arg, "model_fields")):
+            out += [v for v in _literals(arg) if v not in out]
     return out
 
 
@@ -166,7 +215,7 @@ def _listing(kind: str | None) -> list[str]:
         if a.group != group:
             group = a.group
             out.append(f"[{group}]")
-        out.append(signature(a))
+        out.append(brief(a))
     return out
 
 
@@ -175,15 +224,18 @@ def tool_description(mode: str = "all") -> str:
     one = edition.current()
     what = f"CSI {one}" if one else "CSI ETABS, SAP2000 and SAFE"
     out = [f"Work with {what} running on this computer (CSI Open API). Call with action=<name> and "
-           "params={...}. Parameters ending in ? are optional. action='help' (params.topic = an action) returns every "
-           "parameter's description, default and allowed values.",
+           "params={...}. The actions are listed below by name with what they do in a line; their parameters are "
+           "NOT listed here. Before the first use of an action, call action='help' with params.topic = its name (or "
+           "params.topics = up to 10 names): it returns the full description and every parameter with its "
+           "description, default and allowed values.",
            software_note(), UNITS_NOTE, NO_DESIGN_NOTE]
     if mode in ("all", "edit"):
         out.append(LOCK_NOTE)
     out.append(SAFETY_NOTE)
     if mode in ("all", "read"):
         out.append("\nREAD ACTIONS (never change the model; Output actions write files only)")
-        out.append("- help(topic?): parameter details of an action; without topic the list of actions.")
+        out.append("- help: params.topic / params.topics = full description and parameters of those actions; "
+                   "without them every action with its full summary")
         out += _listing("read")
     if mode in ("all", "edit"):
         out.append("\nEDIT ACTIONS (change the model, its files or the program)")
@@ -199,8 +251,8 @@ def help_index() -> dict[str, Any]:
     return {"version": SERVER_VERSION, "server": edition.server_name(), "programs": list(programs.enabled()),
             "readActions": {a.name: render(a.summary) for a in _actions("read")},
             "editActions": {a.name: render(a.summary) for a in _actions("edit")},
-            "hint": "params.topic = an action name returns its parameters (description, default, allowed values). "
-                    "topic 'all' returns every action's parameters at once (very large; avoid it)."}
+            "hint": "params.topic = an action (or params.topics = several) returns its parameters (description, "
+                    "default, allowed values); topic 'all' = every action at once (very large; avoid it)."}
 
 
 def help_data(topic: str | None = None) -> dict[str, Any]:
@@ -214,3 +266,11 @@ def help_data(topic: str | None = None) -> dict[str, Any]:
         raise ValueError(f"Unknown help topic '{topic}'. Topics: {', '.join(x.name for x in _actions(None))}.")
     return {topic: {"summary": render(a.summary), "kind": a.kind, "group": a.group, "programs": list(available(a)),
                     "params": param_help(a)}}
+
+
+def help_topics(topics: list[str]) -> dict[str, Any]:
+    """`help` for several actions in one call."""
+    out: dict[str, Any] = {}
+    for topic in dict.fromkeys(t.strip() for t in topics):
+        out.update(help_data(topic))
+    return out

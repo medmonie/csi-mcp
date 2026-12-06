@@ -15,7 +15,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import _dry, _refresh_view, action, bridge
-from csi_bridge import CSIValidationError, api_call, as_list, describe_units
+from csi_bridge import CSIReadBackError, CSIValidationError, api_call, as_list, describe_units
 from model_read import _names, _try
 from modelling import _start_edit, _targets
 from objects import MAX, _EditP
@@ -100,7 +100,7 @@ def _restore_checked(sap: Any, saved: list[tuple[int, str]]) -> None:
                     api_call("Restore object selection", getattr(sap, collection).SetSelected, n, True)
                     expected.append((t, n))
     if set(_selection(sap)) != set(expected):
-        raise CSIValidationError("CSI did not confirm the restored selection. Inspect the edit before retrying.")
+        raise CSIReadBackError("CSI did not confirm the restored selection. Inspect the edit before retrying.")
 
 
 def _coords(sap: Any, names: list[str] | None = None) -> dict[str, tuple[float, float, float]]:
@@ -212,8 +212,8 @@ def _copy_restraint(sap: Any, src: str, dst: str) -> None:
     api_call("PointObj.SetRestraint", sap.PointObj.SetRestraint, dst, want)
     back = _try(sap, "PointObj.GetRestraint", dst) or _try(sap, "PointObj.GetRestraint", dst, [False] * 6)
     if not back or [bool(v) for v in as_list(back[0])] != want:
-        raise CSIValidationError(f"The restraint copied to point {dst} reads back as "
-                                 f"{back and list(as_list(back[0]))}, not {want}.")
+        raise CSIReadBackError(f"The restraint copied to point {dst} reads back as "
+                               f"{back and list(as_list(back[0]))}, not {want}.")
 
 
 def _copy_linear(sap: Any, sw: str, objs: dict[str, list[str]], d: list[float], n: int) -> tuple[dict, list[str]]:

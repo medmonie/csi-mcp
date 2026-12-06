@@ -23,7 +23,7 @@ from pydantic import Field, model_validator
 from actions import (
     ALLOW_UNLOCK, DRY_RUN, SNAPSHOT, SOFTWARE, UNITS, ActionFailed, Params, _dry, _lock, _refresh_view, _take_snapshot, action, bridge,
 )
-from csi_bridge import CSIValidationError, Software, UnitPreset, describe_units
+from csi_bridge import CSIValidationError, Software, UnitPreset, describe_units, user_path
 from db_edit import read_table, write_table
 from safety import check_input_file
 
@@ -126,9 +126,9 @@ class TableEditP(Params):
 
 def _file_rows(path: str, sheet: str | None) -> list[dict[str, Value]]:
     import pandas as pd
-    f = Path(path)
+    f = Path(user_path(path))
     if not f.is_file():
-        raise CSIValidationError(f"rows_file not found: {path}")
+        raise CSIValidationError(f"rows_file not found: {f}")
     check_input_file(f)
     if f.suffix.lower() == ".csv":
         df = pd.read_csv(f, dtype=str, keep_default_na=False, nrows=5001)

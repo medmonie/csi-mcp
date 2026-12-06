@@ -37,9 +37,9 @@ from pydantic import Field, model_validator
 import db_edit
 from actions import Params, _dry, _refresh_view, action, bridge
 from csi_bridge import CSIValidationError, api_call, as_list, describe_units
-from model_read import _names, _try
+from model_read import _inv, _names, _try
 from modelling import _start_edit, _targets
-from objects import GROUP, MAX, _EditP
+from objects import GROUP, MAX, _EditNoUnitsP, _EditP
 
 TOL = 1e-6
 BRACE_TYPE = {"point": 1, "uniform": 2}
@@ -60,13 +60,6 @@ PZ_CONN = {"beams_to_other": 0, "braces_to_other": 1}
 
 def _f(v: Any) -> float:
     return float(f"{float(v):.10g}")
-
-
-def _inv(d: dict[str, int], v: Any) -> Any:
-    try:
-        return {b: a for a, b in d.items()}.get(int(v), v)
-    except (TypeError, ValueError):
-        return v
 
 
 def _close(a: float, b: float, tol: float = TOL) -> bool:
@@ -255,7 +248,7 @@ def assign_frame_tc_limits(p: TCP) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- design procedure
 
-class ProcP(_EditP):
+class ProcP(_EditNoUnitsP):
     frame_names: list[str] | None = Field(default=None, max_length=MAX, description="frames")
     group: str | None = GROUP
     procedure: Literal["from_material", "no_design", "composite_beam"] = Field(description=(
@@ -416,7 +409,7 @@ def assign_panel_zone(p: PanelZoneP) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- point local axes (SAP2000)
 
-class PointAxesP(_EditP):
+class PointAxesP(_EditNoUnitsP):
     point_names: list[str] | None = Field(default=None, max_length=MAX, description="points")
     group: str | None = GROUP
     angles: list[float] = Field(min_length=3, max_length=3, description=(
@@ -451,7 +444,7 @@ def assign_point_local_axes(p: PointAxesP) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- area edge constraints
 
-class EdgeP(_EditP):
+class EdgeP(_EditNoUnitsP):
     area_names: list[str] | None = Field(default=None, max_length=MAX, description="areas")
     group: str | None = GROUP
     constrained: bool = Field(description=(

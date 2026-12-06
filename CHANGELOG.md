@@ -1,5 +1,87 @@
 # Changelog
 
+## 0.33.0 - 2026-12-05
+
+Behaviour changes:
+- The tool description lists every action by name with one line and no parameters (14,400 - 17,900 characters per
+  edition, from 37,000 - 48,000): call `help` with `topic` (or `topics`, up to 10 names) before the first use of an
+  action.
+- 15 actions that take no length, force or temperature values no longer accept `units` (a call that sends it gets a
+  parameter error naming the field).
+- A read-back that differs after an edit answers error_type NotKeptAsGiven with `applied: true`; a CSI call that
+  fails inside an edit carries `edit_may_be_partly_applied: true`.
+- Automatic table exports are named `<table>_auto_<time>.csv` and removed after 30 days; snapshots keep the newest
+  20 per model (CSI_MCP_KEEP_EXPORT_DAYS / CSI_MCP_KEEP_SNAPSHOTS, 0 = keep all).
+
+- Open items of the 5 Dec audit:
+  - Tool description (M4 of 30 Nov): names and the first sentence of each summary only; `help` takes `topics` (several
+    actions in one call) and now shows the fields of object parameters (`points: [{xyz, name}]`, releases, stages
+    ...) with their descriptions, defaults and allowed values - before, `help` said "points to add" and the shape
+    was learnt from validation errors (34 actions). docs/ACTIONS-*.md list those fields too.
+  - Retention (safety.py): change_log.jsonl rotates at 10 MB (five older files kept); automatic exports older than
+    CSI_MCP_KEEP_EXPORT_DAYS are removed (only files named ..._auto_<time>; exports that were asked for, reports
+    and output_path files are never touched); _csi_mcp_snapshots keeps the newest CSI_MCP_KEEP_SNAPSHOTS copies of
+    each model; the installer keeps the newest 5 backups of each client settings file.
+  - server/requirements.lock: the exact versions of the build environment; build_package.bat installs from it.
+  - install.bat writes RESULT=PARTIAL (and waits for a key, exit code 2) when the server was installed but a
+    client's settings could not be changed; it wrote RESULT=OK.
+  - CSI_MCP_PROGRAMS naming no known program stops the development server with a message instead of serving no
+    actions.
+  - tunnel-client flags (L6 of 30 Nov): --mcp.command, --mcp.stdio-send-initialized-notification and
+    --health.listen-addr (port 0 allowed) agree with OpenAI's tunnel-client configuration reference; how it splits
+    the command string and which folder it starts it in is not documented - tests/tunnel_check.py on the laptop.
+  - One `_inv` (model_read) instead of four copies; program_specific had two tolerance helpers with one body.
+
+- set_design_settings `add_default_combinations: true` (only when the designer asks for the program's default
+  combinations): RespCombo.AddDesignDefaultCombos for steel / concrete (E S F) and aluminum / cold-formed (S);
+  AddDesignDefaultCombos_1 for composite beam / column (SAFE 23.3, ETABS 23.3.2; ETABS 23.2 is refused with a hint).
+  The answer lists the combinations the program added, or says it added none.
+- Audit 30 Nov, lows:
+  - L2: `units` removed from define_load_pattern, define_function, define_combination, delete_objects, create_links,
+    define_diaphragm, assign_pier_spandrel, define_solid_property, define_staged_construction, define_vehicles,
+    define_moving_load_case, assign_area_wind_pressure, assign_design_procedure, assign_point_local_axes,
+    assign_area_edge_constraint (it was accepted and had no effect). assign_frame_hinges keeps it (table values).
+  - L3: select_objects takes `dry_run`: the request is checked and the answer says what would be selected and
+    whether the current selection is cleared; the selection is not touched (ETABS / SAFE list the objects their
+    emulated property / box / plane selection would pick).
+  - L4: exports, reports and templates are refused in hidden folders of the user profile (.claude, .codex, .ssh ...).
+  - L5: build_model_from_spec `write_template` and the long get_object_assignments export go through the same path
+    checks and staged (atomic) writes as the other exports; the template's dry run checks the destination.
+  - L6 (tunnel-client flags) still open: needs `tunnel-client run --help` on the laptop.
+- tests/diag_shearwall_code.py (run_diag_shearwall_code.bat): whether ETABS lets a shear wall design code be set
+  through its tables (DesignShearWall has no SetCode in 23.2 or 23.3.2).
+
+- Third Claude audit (5 Dec, of this tree; protocol probes, a check of every CSI call against the type-library
+  dumps, a fuzz of all actions on the fake model):
+  - assign_area_wind_pressure read the pattern's automatic wind code through LoadPatterns.AutoWind.GetAutoCode,
+    a method none of the three programs has, so `pattern_auto_wind_code` was always null; it is
+    LoadPatterns.GetAutoWindCode. tests/test_audit_1205.py now checks every literal "Interface.Method" label
+    against docs/api.
+  - set_design_settings refuses a setting the design kind has no API call for (design_groups for concrete frame
+    design, which has no SetGroup in any program; code for slab / shear wall design ...) before anything is
+    written. It used to stop part-way with an AttributeError after the settings before it had been applied.
+  - new_model `file_path`, build_model_from_spec `spec_file` and `save_as`, edit_database_table `rows_file` and
+    get_analysis_log `model_path` go through the same path rules as every other path parameter (~ and folder
+    variables expanded, made absolute). new_model checked "exists" on the path as typed while the program saved
+    it, so for a relative path the overwrite check and the save could mean different files.
+  - A read-back that differs after an edit is answered as error_type NotKeptAsGiven with `applied: true` in the
+    37 places that raised it as a plain validation error ("Read back differs ..."), like the edits that report
+    `not_kept_as_given` (new CSIReadBackError; still a CSIValidationError for callers that catch one).
+  - A CSI call that fails inside an edit (not a dry run) carries `edit_may_be_partly_applied: true` and a note:
+    what the call handled before the failure may already be in the model.
+  - delete_objects: when a delete fails the answer lists what is already gone (`deleted_names`, `not_deleted`);
+    frames / areas / links ... that are still in the model after the program answered 0 are an error, no longer
+    listed under the reason for connected points.
+  - set_analysis_options: the dry run asks for allow_unlock for floor_mesh on a locked model as the real call
+    does; an empty active_dof list is refused; active_dof and run_cases are compared with what the program reads
+    back (not_kept_as_given).
+  - Server: a call cancelled while the program is working on it by anything other than notifications/cancelled
+    is remembered like an ignored cancellation (later calls answer Busy, then the note). Blank lines between
+    frames are skipped instead of answered with a parse error. A lost connection during an edit says to call
+    connect. Exports are refused as dot-files directly in the user profile (e.g. ~/.claude.json), as in its
+    dot-folders. run_analysis reads the solver log as get_analysis_log does (latin-1).
+  - Name checks build their set once (they rebuilt it per name: slow with thousands of names in a large model).
+
 ## 0.32.0 - 2026-11-30
 
 Audit release. Behaviour changes: opening a model while one is open needs `discard_open_model: true`; Save As onto
