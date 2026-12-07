@@ -3318,3 +3318,23 @@ def test_826_coupled_spring_term_order():
     m = [[min(a, b) for a, b in zip(r, c)] for r, c in zip(m, zip(*m))]     # symmetric
     k = objects827._k21(m)
     assert len(k) == 21 and k[:6] == [m[0][0], m[0][1], m[1][1], m[0][2], m[1][2], m[2][2]] and k[-1] == m[5][5]
+
+
+def test_client_config_finds_anthropicpbc_claude_data(tmp_path, monkeypatch):
+    """7 Dec 2026, a second PC: Claude-Data\\anthropicpbc.claude_<id> (install.bat said "not installed")."""
+    import client_config
+    local = tmp_path / "Local"
+    live = local / "Claude-Data" / "anthropicpbc.claude_fnn82j28hfe8t" / "claude_desktop_config.json"
+    live.parent.mkdir(parents=True)
+    live.write_text(json.dumps({"preferences": {"y": 2}}), encoding="utf-8")
+    other = local / "Claude-Data" / "something_else"
+    other.mkdir()
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("CSI_MCP_PROGRAM", "ETABS")
+    files = client_config.claude_files()
+    assert live in files and not any("something_else" in str(f) for f in files)
+    assert client_config.run({"command": "etabs-mcp-server.exe"}) == 0
+    data = json.loads(live.read_text(encoding="utf-8"))
+    assert data["preferences"] == {"y": 2} and data["mcpServers"] == {"etabs": {"command": "etabs-mcp-server.exe"}}

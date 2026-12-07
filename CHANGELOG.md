@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.34.1 - 2026-12-07
+
+- install.bat / uninstall.bat find Claude Desktop's settings in %LOCALAPPDATA%\Claude-Data\anthropicpbc.claude_<id>
+  (and any Claude-Data or Packages folder whose name holds "claude"), not only Claude-Data\claude_<id>. On a second
+  PC install.bat said "Claude Desktop: not installed for this user" because of this. The file is created in that
+  folder if the app has not written it yet.
+
 ## 0.34.0 - 2026-12-07
 
 API vs MCP gap, Tier 1 and 2 (roadmap 8.21 - 8.27; project doc csi-mcp-api-gap-2026-12-07). Every value comes

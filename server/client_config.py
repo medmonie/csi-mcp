@@ -12,7 +12,7 @@ Exit code 0 when every client found was handled.
 
 Claude Desktop: %APPDATA%\\Claude\\claude_desktop_config.json, for the Microsoft Store (MSIX) app also
 %LOCALAPPDATA%\\Packages\\Claude_*\\LocalCache\\Roaming\\Claude\\claude_desktop_config.json, and for Claude Desktop 6.x
-%LOCALAPPDATA%\\Claude-Data\\claude_*\\claude_desktop_config.json (the one 6.x reads; it holds other settings too, which
+%LOCALAPPDATA%\\Claude-Data\\<claude_* or anthropicpbc.claude_*>\\claude_desktop_config.json (the one 6.x reads; it holds other settings too, which
 are kept). Codex: ~/.codex/config.toml.
 """
 from __future__ import annotations
@@ -40,23 +40,29 @@ def _env(name: str) -> Path | None:
     return Path(value) if value else None
 
 
+def _claude_dirs(parent: Path | None) -> list[Path]:
+    """Sub-folders whose name holds "claude" (any case): Claude_<id>, claude_<id>, AnthropicPBC.Claude_<id> ..."""
+    if not parent or not parent.is_dir():
+        return []
+    return sorted(d for d in parent.iterdir() if d.is_dir() and "claude" in d.name.lower())
+
+
 def claude_files() -> list[Path]:
     appdata, local = _env("APPDATA"), _env("LOCALAPPDATA")
     files: list[Path] = []
-    packages = sorted((local / "Packages").glob("Claude_*")) if local and (local / "Packages").is_dir() else []
-    installed = bool(packages) or bool(local and (local / "AnthropicClaude").is_dir())
+    packages = _claude_dirs(local / "Packages" if local else None)
+    # Claude Desktop 6.x reads %LOCALAPPDATA%\Claude-Data\<package>\claude_desktop_config.json, where <package> is
+    # claude_<id> on one PC and anthropicpbc.claude_<id> on another (7 Dec 2026: the second was missed and install.bat
+    # said "not installed"); the two older files below are no longer read by it (26 Nov 2026).
+    data = _claude_dirs(local / "Claude-Data" if local else None)
+    installed = bool(packages) or bool(data) or bool(local and (local / "AnthropicClaude").is_dir())
     if appdata and ((appdata / "Claude").is_dir() or installed):
         files.append(appdata / "Claude" / "claude_desktop_config.json")
     for package in packages:
         store = package / "LocalCache" / "Roaming" / "Claude"
         if store.is_dir():
             files.append(store / "claude_desktop_config.json")
-    # Claude Desktop 6.x (Store app) reads %LOCALAPPDATA%\Claude-Data\claude_<publisher id>\claude_desktop_config.json;
-    # the two files above are no longer read by it (found 26 Nov 2026: entries there were ignored).
-    data = local / "Claude-Data" if local else None
-    if data and data.is_dir():
-        files += [d / "claude_desktop_config.json" for d in sorted(data.glob("claude_*"))
-                  if (d / "claude_desktop_config.json").is_file()]
+    files += [d / "claude_desktop_config.json" for d in data]   # created there if the app has not written it yet
     return files
 
 
