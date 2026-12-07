@@ -1187,6 +1187,28 @@ class _PropFrames(_Names):
     def SetRectangle(self, name, mat, t3, t2, *a):
         return self._put(name, 8, (t3, t2), t3 * t2, mat)
 
+    # ---- 8.21: double angle, auto-select lists
+    def SetDblAngle(self, name, mat, t3, t2, tf, tw, dis, *a):
+        self.dbl = getattr(self, "dbl", {})
+        self.dbl[name] = (t3, t2, tf, tw, dis)
+        return self._put(name, 5, (t3, t2, tf, tw), 2 * (t2 * tf + (t3 - tf) * tw), mat)
+
+    def GetDblAngle(self, name, *a):
+        d = getattr(self, "dbl", {}).get(name)
+        return ["", self.sec[name][3], *d, -1, "", "", 0] if d else ["", "", 0, 0, 0, 0, 0, -1, "", "", 1]
+
+    def SetAutoSelectSteel(self, name, n, names, start="Median", *a):
+        if any(x not in self.sec for x in names):
+            return [tuple(names), 1]
+        self.auto = getattr(self, "auto", {})
+        self.auto[name] = (tuple(names), start)
+        self._put(name, 12, (), 0.0, self.sec[names[0]][3])
+        return [tuple(names), 0]
+
+    def GetAutoSelectSteel(self, name, *a):
+        d = getattr(self, "auto", {}).get(name)
+        return [len(d[0]), d[0], d[1], "", "", 0] if d else [0, (), "", "", "", 1]
+
     # ---- non-prismatic and Section Designer (0.22.0)
     def SetNonPrismatic(self, name, n, starts, ends, lens, types, e33, e22, color=-1, notes="", guid=""):
         if any(x not in self.sec for x in list(starts) + list(ends)):
@@ -1307,6 +1329,25 @@ class _PropAreas(_Names):
 
     def SetSlab(self, name, slab_type, shell_type, mat, t, *a):
         return self._put(name, "slab", slab_type, shell_type, mat, t, t)
+
+    # ---- 8.21: ribbed slabs, shell design settings
+    def SetSlabRibbed(self, name, depth, t, wtop, wbot, spacing, parallel):
+        self.ribs = getattr(self, "ribs", {})
+        self.ribs[name] = (depth, t, wtop, wbot, spacing, parallel)
+        return 0
+
+    def GetSlabRibbed(self, name, *a):
+        r = getattr(self, "ribs", {}).get(name)
+        return [*r, 0] if r else [0, 0, 0, 0, 0, 0, 1]
+
+    def SetShellDesign(self, name, mat, layout, c1, c2, c3, c4):
+        self.design = getattr(self, "design", {})
+        self.design[name] = (mat, layout, c1, c2, c3, c4)
+        return 0
+
+    def GetShellDesign(self, name, *a):
+        d = getattr(self, "design", {}).get(name)
+        return [*d, 0] if d else ["", 0, 0, 0, 0, 0, 0]
 
     def SetWall(self, name, wall_type, shell_type, mat, t, *a):
         return self._put(name, "wall", wall_type, shell_type, mat, t, t)

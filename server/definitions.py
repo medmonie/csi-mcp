@@ -10,7 +10,7 @@ for everything not given (e.g. the nonlinear stress-strain parameters of its typ
 """
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from pydantic import Field, model_validator
 
@@ -34,7 +34,7 @@ PATTERN_CODES = {v.lower(): k for k, v in LOAD_PATTERN_TYPES.items()}
 COMBO_CODES = {"linear_add": 0, "envelope": 1, "absolute_add": 2, "srss": 3, "range_add": 4}
 SAP_SHELL = {"shell_thin": 1, "shell_thick": 2, "plate_thin": 3, "plate_thick": 4, "membrane": 5}
 ETABS_SHELL = {"shell_thin": 1, "shell_thick": 2, "membrane": 3}
-SLAB_TYPES = {"slab": 0, "drop": 1, "stiff": 2, "mat": 5, "footing": 6}
+SLAB_TYPES = {"slab": 0, "drop": 1, "stiff": 2, "ribbed": 3, "waffle": 4, "mat": 5, "footing": 6}
 ACCEL = ("UX", "UY", "UZ", "RX", "RY", "RZ")
 
 
@@ -205,7 +205,15 @@ def _read_strength(sap: Any, name: str, kind: str) -> dict[str, Any]:
 # --------------------------------------------------------------------------- frame sections
 
 FRAME_SHAPES = ("rectangle", "circle", "i_section", "pipe", "tube", "angle", "channel", "tee", "general", "from_file",
-                "cold_c")
+                "cold_c", "double_angle", "double_channel", "trapezoidal", "cover_plated_i", "cold_hat", "cold_z",
+                "cold_box", "cold_i", "cold_l", "cold_pipe", "cold_t", "hybrid_i", "concrete_box", "concrete_cross",
+                "concrete_l", "concrete_pipe", "concrete_tee", "plate", "rod", "steel_angle", "steel_tee")
+# 8.21 (Dec 2026): the further PropFrame shape setters of the three type libraries. Letters = programs that have the
+# setter (SAP2000 27.1, ETABS 23.2 / 23.3.2, SAFE 23.3 libraries); a shape missing from a program is refused there.
+SHAPE_PROGRAMS = {"cold_c": "ES", "cold_box": "S", "cold_i": "S", "cold_l": "S", "cold_pipe": "S", "cold_t": "S",
+                  "hybrid_i": "S", "concrete_box": "EF", "concrete_cross": "EF", "concrete_l": "EF",
+                  "concrete_pipe": "EF", "concrete_tee": "EF", "plate": "EF", "rod": "EF", "steel_angle": "EF",
+                  "steel_tee": "EF"}
 SHAPE_NEEDS = {"rectangle": ("depth", "width"), "circle": ("depth",),
                "i_section": ("depth", "width", "flange_thickness", "web_thickness"),
                "pipe": ("depth", "web_thickness"), "tube": ("depth", "width", "flange_thickness", "web_thickness"),
@@ -213,15 +221,43 @@ SHAPE_NEEDS = {"rectangle": ("depth", "width"), "circle": ("depth",),
                "channel": ("depth", "width", "flange_thickness", "web_thickness"),
                "tee": ("depth", "width", "flange_thickness", "web_thickness"),
                "general": ("depth", "width"), "from_file": ("file_name", "section_in_file"),
-               "cold_c": ("depth", "width", "web_thickness", "lip_depth")}
+               "cold_c": ("depth", "width", "web_thickness", "lip_depth"),
+               "double_angle": ("depth", "width", "flange_thickness", "web_thickness", "distance"),
+               "double_channel": ("depth", "width", "flange_thickness", "web_thickness", "distance"),
+               "trapezoidal": ("depth", "width", "bottom_width"),
+               "cover_plated_i": ("base_section", "cover_top", "cover_bottom"),
+               "cold_hat": ("depth", "width", "web_thickness", "lip_depth"),
+               "cold_z": ("depth", "width", "web_thickness", "lip_depth", "lip_angle"),
+               "cold_box": ("depth", "width", "web_thickness"), "cold_i": ("depth", "width", "web_thickness"),
+               "cold_l": ("depth", "web_thickness", "lip_depth"), "cold_pipe": ("depth", "web_thickness"),
+               "cold_t": ("depth", "width", "web_thickness"),
+               "hybrid_i": ("depth", "width", "flange_thickness", "web_thickness"),
+               "concrete_box": ("depth", "width", "flange_thickness", "web_thickness"),
+               "concrete_cross": ("depth", "width", "flange_thickness", "web_thickness"),
+               "concrete_l": ("depth", "width", "flange_thickness", "web_thickness", "web_thickness_tip"),
+               "concrete_pipe": ("depth", "web_thickness"),
+               "concrete_tee": ("depth", "width", "flange_thickness", "web_thickness", "web_thickness_tip"),
+               "plate": ("depth", "width"), "rod": ("depth",),
+               "steel_angle": ("depth", "width", "flange_thickness", "web_thickness"),
+               "steel_tee": ("depth", "width", "flange_thickness", "web_thickness")}
 GENERAL_KEYS = ("area", "as2", "as3", "torsion", "i22", "i33", "s22", "s33", "z22", "z33", "r22", "r33")
+
+
+class CoverPlate(Params):
+    thickness: float = Field(gt=0, description="plate thickness")
+    width: float = Field(gt=0, description="plate width")
+    material: str | None = Field(default=None, description="plate material (default: the section's material)")
 
 
 class FrameSectionP(_DefP):
     shape: Literal[FRAME_SHAPES] = Field(description=(  # type: ignore[valid-type]
         "rectangle | circle | i_section | pipe | tube | angle | channel | tee | general (section properties "
-        "given) | from_file (a section from a .pro / .xml property file)[[ES: | cold_c (cold-formed lipped channel: "
-        "depth, width, web_thickness = wall thickness, lip_depth, corner_radius)]]"))
+        "given) | from_file (a section from a .pro / .xml property file) | double_angle / double_channel (back to "
+        "back, `distance` apart; width = overall width of the pair) | trapezoidal (width = top, bottom_width) | cover_plated_i (an existing I "
+        "`base_section` with cover_top / cover_bottom plates) | cold_hat | cold_z[[ES: | cold_c]][[S: | cold_box | "
+        "cold_i | cold_l | cold_pipe | cold_t | hybrid_i (flange materials of their own)]][[EF: | concrete_box | "
+        "concrete_cross | concrete_l | concrete_pipe | concrete_tee | plate | rod | steel_angle | steel_tee (with "
+        "corner_radius = fillet)]]. Cold-formed shapes: web_thickness = wall thickness"))
     material: str = Field(description="an existing material")
     depth: float | None = Field(default=None, gt=0, description="t3: overall depth (circle / pipe: outside diameter)")
     width: float | None = Field(default=None, gt=0, description="t2: width / flange width (top flange for I)")
@@ -237,7 +273,26 @@ class FrameSectionP(_DefP):
     modifiers: list[float] | None = Field(default=None, min_length=8, max_length=8, description=(
         "optional property modifiers: area, as2, as3, torsion, i22, i33, mass, weight"))
     lip_depth: float | None = Field(default=None, ge=0, description="[[ES:cold_c: lip depth]]")
-    corner_radius: float = Field(default=0.0, ge=0, description="[[ES:cold_c: inside corner radius (default 0)]]")
+    corner_radius: float = Field(default=0.0, ge=0, description=(
+        "cold-formed shapes: inside corner radius[[EF:; steel_angle / steel_tee: fillet radius; tube: corner "
+        "radius]] (default 0)"))
+    distance: float | None = Field(default=None, ge=0, description="double_angle / double_channel: gap between the two")
+    lip_angle: float | None = Field(default=None, gt=0, lt=180, description="cold_z: lip angle (degrees)")
+    web_thickness_tip: float | None = Field(default=None, gt=0, description=(
+        "[[EF:concrete_l / concrete_tee: web thickness at the tip (web_thickness = at the flange)]]"))
+    mirror_about_2: bool = Field(default=False, description="[[EF:concrete_l / steel_angle: mirrored about local 2]]")
+    mirror_about_3: bool = Field(default=False, description=(
+        "[[EF:concrete_l / concrete_tee / steel_angle / steel_tee: mirrored about local 3]]"))
+    base_section: str | None = Field(default=None, description="cover_plated_i: an existing I section")
+    cover_top: CoverPlate | None = Field(default=None, description="cover_plated_i: top plate")
+    cover_bottom: CoverPlate | None = Field(default=None, description="cover_plated_i: bottom plate")
+    fy_top_flange: float = Field(default=0.0, ge=0, description=(
+        "cover_plated_i: yield stress of the top flange; 0 (default) = the base section's material"))
+    fy_web: float = Field(default=0.0, ge=0, description="cover_plated_i: of the web; 0 = the base material")
+    fy_bottom_flange: float = Field(default=0.0, ge=0, description="cover_plated_i: of the bottom flange; 0 = base")
+    top_flange_material: str | None = Field(default=None, description="[[S:hybrid_i: top flange material (default material)]]")
+    bottom_flange_material: str | None = Field(default=None, description=(
+        "[[S:hybrid_i: bottom flange material (default material); `material` is the web]]"))
 
     @model_validator(mode="after")
     def _check(self) -> "FrameSectionP":
@@ -253,11 +308,19 @@ class FrameSectionP(_DefP):
 
 @action("define_frame_section", "Create or change a frame section: rectangle, circle, I, pipe, tube, angle, channel, "
         "tee with its dimensions, a general section from given properties, or a section from a property file; "
-        "optional property modifiers. Answers with the section read back.", "Definitions", "edit", FrameSectionP, options={"shape": {"cold_c": "ES"}})
+        "optional property modifiers. Answers with the section read back.", "Definitions", "edit", FrameSectionP,
+        options={"shape": SHAPE_PROGRAMS},
+        fields={"web_thickness_tip": "EF", "mirror_about_2": "EF", "mirror_about_3": "EF",
+                "top_flange_material": "S", "bottom_flange_material": "S"})
 def define_frame_section(p: FrameSectionP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     with bridge.units_scope(sap, p.units):
         _need(sap, "PropMaterial", p.material, "Material")
+        for extra in {*(x.material for x in (p.cover_top, p.cover_bottom) if x and x.material),
+                      p.top_flange_material, p.bottom_flange_material} - {None, p.material}:
+            _need(sap, "PropMaterial", extra, "Material")
+        if p.shape == "cover_plated_i":
+            _need(sap, "PropFrame", p.base_section, "Base section")
         existed = _check_new(sap, "PropFrame", p.name, p.replace, "Frame section")
         plan = {"section": p.name, "shape": p.shape, "material": p.material, "existed": existed,
                 "units": describe_units(p.units)}
@@ -275,12 +338,22 @@ def define_frame_section(p: FrameSectionP) -> dict[str, Any]:
                      p.bottom_flange_thickness or tf)
         elif p.shape == "pipe":
             api_call("PropFrame.SetPipe", pf.SetPipe, n, m, t3, tw)
+        elif p.shape == "tube" and p.software != "SAP2000":
+            # ETABS 23.3.2 / SAFE 23.3 answered SetTube with 1 on a new model (live_822, 7 Dec): SetTube_1 (with the
+            # corner radius) first, SetTube as the fallback
+            try:
+                api_call("PropFrame.SetTube_1", pf.SetTube_1, n, m, t3, t2, tf, tw, p.corner_radius)
+            except CSIError:
+                api_call("PropFrame.SetTube", pf.SetTube, n, m, t3, t2, tf, tw)
         elif p.shape in ("tube", "angle", "channel", "tee"):
             meth = {"tube": "SetTube", "angle": "SetAngle", "channel": "SetChannel", "tee": "SetTee"}[p.shape]
             api_call(f"PropFrame.{meth}", getattr(pf, meth), n, m, t3, t2, tf, tw)
         elif p.shape == "cold_c":
             # 0.27.0: cold-formed design (8.12) designs cold-formed shapes only - a tube got no result (live_812)
             api_call("PropFrame.SetColdC", pf.SetColdC, n, m, t3, t2, tw, p.corner_radius, p.lip_depth)
+        elif p.shape in EXTRA_SHAPES:
+            meth, args = EXTRA_SHAPES[p.shape](p)
+            api_call(f"PropFrame.{meth}", getattr(pf, meth), n, *args)
         elif p.shape == "general":
             g = p.general_properties or {}
             api_call("PropFrame.SetGeneral", pf.SetGeneral, n, m, t3, t2, *(g[k] for k in GENERAL_KEYS))
@@ -297,6 +370,54 @@ def define_frame_section(p: FrameSectionP) -> dict[str, Any]:
         return _finish(p, plan, back[0] if back else None, was_locked, snap)
 
 
+def _cover(p: FrameSectionP) -> tuple[Any, ...]:
+    top, bot = p.cover_top, p.cover_bottom
+    assert top and bot
+    return ("SetCoverPlatedI", (p.base_section, p.fy_top_flange, p.fy_web, p.fy_bottom_flange, top.thickness,
+                                top.width, top.material or p.material, bot.thickness, bot.width,
+                                bot.material or p.material))
+
+
+# shape -> (setter, its arguments after the name), in each setter's own order (type libraries, 26 Nov dumps)
+EXTRA_SHAPES: dict[str, Callable[[FrameSectionP], tuple[str, tuple[Any, ...]]]] = {
+    "double_angle": lambda p: ("SetDblAngle", (p.material, p.depth, p.width, p.flange_thickness, p.web_thickness,
+                                               p.distance)),
+    "double_channel": lambda p: ("SetDblChannel", (p.material, p.depth, p.width, p.flange_thickness,
+                                                   p.web_thickness, p.distance)),
+    "trapezoidal": lambda p: ("SetTrapezoidal", (p.material, p.depth, p.width, p.bottom_width)),
+    "cover_plated_i": _cover,
+    "cold_hat": lambda p: ("SetColdHat", (p.material, p.depth, p.width, p.web_thickness, p.corner_radius,
+                                          p.lip_depth)),
+    "cold_z": lambda p: ("SetColdZ", (p.material, p.depth, p.width, p.web_thickness, p.corner_radius, p.lip_depth,
+                                      p.lip_angle)),
+    "cold_box": lambda p: ("SetColdBox", (p.material, p.depth, p.width, p.web_thickness, p.corner_radius)),
+    "cold_i": lambda p: ("SetColdI", (p.material, p.depth, p.width, p.bottom_width or p.width, p.web_thickness,
+                                      p.corner_radius)),
+    "cold_l": lambda p: ("SetColdL", (p.material, p.depth, p.web_thickness, p.corner_radius, p.lip_depth or 0.0)),
+    "cold_pipe": lambda p: ("SetColdPipe", (p.material, p.depth, p.web_thickness)),
+    "cold_t": lambda p: ("SetColdT", (p.material, p.depth, p.width, p.web_thickness, p.corner_radius)),
+    "hybrid_i": lambda p: ("SetHybridISection", (p.top_flange_material or p.material, p.material,
+                                                 p.bottom_flange_material or p.material, p.depth, p.width,
+                                                 p.flange_thickness, p.web_thickness, p.bottom_width or p.width,
+                                                 p.bottom_flange_thickness or p.flange_thickness)),
+    "concrete_box": lambda p: ("SetConcreteBox", (p.material, p.depth, p.width, p.flange_thickness,
+                                                  p.web_thickness)),
+    "concrete_cross": lambda p: ("SetConcreteCross", (p.material, p.depth, p.width, p.flange_thickness,
+                                                      p.web_thickness)),
+    "concrete_l": lambda p: ("SetConcreteL", (p.material, p.depth, p.width, p.flange_thickness, p.web_thickness,
+                                              p.web_thickness_tip, p.mirror_about_2, p.mirror_about_3)),
+    "concrete_pipe": lambda p: ("SetConcretePipe", (p.material, p.depth, p.web_thickness)),
+    "concrete_tee": lambda p: ("SetConcreteTee", (p.material, p.depth, p.width, p.flange_thickness,
+                                                  p.web_thickness, p.web_thickness_tip, p.mirror_about_3)),
+    "plate": lambda p: ("SetPlate", (p.material, p.depth, p.width)),
+    "rod": lambda p: ("SetRod", (p.material, p.depth)),
+    "steel_angle": lambda p: ("SetSteelAngle", (p.material, p.depth, p.width, p.flange_thickness, p.web_thickness,
+                                                p.corner_radius, p.mirror_about_2, p.mirror_about_3)),
+    "steel_tee": lambda p: ("SetSteelTee", (p.material, p.depth, p.width, p.flange_thickness, p.web_thickness,
+                                            p.corner_radius, p.mirror_about_3)),
+}
+
+
 # --------------------------------------------------------------------------- area sections
 
 class AreaSectionP(_DefP):
@@ -308,10 +429,34 @@ class AreaSectionP(_DefP):
         "bending thickness; default the thickness"))
     shell_type: Literal["shell_thin", "shell_thick", "membrane"] = Field(default="shell_thin", description=(
         "slab / wall behaviour: shell_thin (default) | shell_thick | membrane"))
-    slab_type: Literal["slab", "drop", "stiff", "mat", "footing"] = Field(default="slab", description=(
-        "slab: slab (default) | drop | stiff | mat | footing"))
+    slab_type: Literal["slab", "drop", "stiff", "mat", "footing", "ribbed", "waffle"] = Field(
+        default="slab", description=(
+            "slab: slab (default) | drop | stiff | mat | footing | ribbed | waffle (ribbed / waffle: thickness = "
+            "the top slab; overall_depth, stem widths and rib spacing from the designer)"))
+    overall_depth: float | None = Field(default=None, gt=0, description="ribbed / waffle: overall depth")
+    stem_width_top: float | None = Field(default=None, gt=0, description="ribbed / waffle: stem (rib) width at top")
+    stem_width_bottom: float | None = Field(default=None, gt=0, description="ribbed / waffle: stem width at bottom")
+    rib_spacing: float | None = Field(default=None, gt=0, description=(
+        "ribbed: rib spacing | waffle: rib spacing in local direction 1"))
+    rib_spacing_2: float | None = Field(default=None, gt=0, description="waffle: rib spacing in local direction 2")
+    ribs_parallel_to: Literal[1, 2] = Field(default=1, description="ribbed: ribs parallel to local axis 1 or 2")
     modifiers: list[float] | None = Field(default=None, min_length=10, max_length=10, description=(
         "optional stiffness modifiers: f11, f22, f12, m11, m22, m12, v13, v23, mass, weight"))
+
+    @model_validator(mode="after")
+    def _ribs(self) -> "AreaSectionP":
+        ribbed = self.kind == "slab" and self.slab_type in ("ribbed", "waffle")
+        need = ["overall_depth", "stem_width_top", "stem_width_bottom", "rib_spacing"] + (
+            ["rib_spacing_2"] if self.slab_type == "waffle" else [])
+        if ribbed:
+            miss = [k for k in need if getattr(self, k) is None]
+            if miss:
+                raise ValueError(f"{self.slab_type} slab needs {', '.join(miss)}")
+            if self.overall_depth is not None and self.overall_depth <= self.thickness:
+                raise ValueError("overall_depth must be more than the slab thickness")
+        elif any(getattr(self, k) is not None for k in need + ["rib_spacing_2"]):
+            raise ValueError("overall_depth / stem widths / rib spacing apply to ribbed and waffle slabs only")
+        return self
 
 
 @action("define_area_section", "Create or change an area section: [[S: shell (thin / thick), plate (thin / thick) or "
@@ -320,7 +465,9 @@ class AreaSectionP(_DefP):
         "edit", AreaSectionP,
         options={"kind": {"shell_thin": "S", "shell_thick": "S", "plate_thin": "S", "plate_thick": "S",
                           "membrane": "S", "slab": "EF", "wall": "EF"}},
-        fields={"bending_thickness": "S", "shell_type": "EF", "slab_type": "EF"})
+        fields={"bending_thickness": "S", "shell_type": "EF", "slab_type": "EF", "overall_depth": "EF",
+                "stem_width_top": "EF", "stem_width_bottom": "EF", "rib_spacing": "EF", "rib_spacing_2": "EF",
+                "ribs_parallel_to": "EF"})
 def define_area_section(p: AreaSectionP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     with bridge.units_scope(sap, p.units):
@@ -338,6 +485,12 @@ def define_area_section(p: AreaSectionP) -> dict[str, Any]:
         elif p.kind == "slab":
             api_call("PropArea.SetSlab", pa.SetSlab, p.name, SLAB_TYPES[p.slab_type], ETABS_SHELL[p.shell_type],
                      p.material, p.thickness)
+            if p.slab_type == "ribbed":
+                api_call("PropArea.SetSlabRibbed", pa.SetSlabRibbed, p.name, p.overall_depth, p.thickness,
+                         p.stem_width_top, p.stem_width_bottom, p.rib_spacing, p.ribs_parallel_to)
+            elif p.slab_type == "waffle":
+                api_call("PropArea.SetSlabWaffle", pa.SetSlabWaffle, p.name, p.overall_depth, p.thickness,
+                         p.stem_width_top, p.stem_width_bottom, p.rib_spacing, p.rib_spacing_2)
         else:
             api_call("PropArea.SetWall", pa.SetWall, p.name, 1, ETABS_SHELL[p.shell_type], p.material, p.thickness)
         if p.modifiers:

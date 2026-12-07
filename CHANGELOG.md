@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.34.0 - 2026-12-07
+
+API vs MCP gap, Tier 1 and 2 (roadmap 8.21 - 8.27; project doc csi-mcp-api-gap-2026-12-07). Every value comes
+from the designer; every edit reads back. Live tests: tests/live_821.py, live_822.py, live_823.py, live_825.py
+(run_live_821_822.bat runs all of them, about 12 minutes).
+
+- 8.21 Section library and auto-select:
+  - define_frame_section: 21 more shapes - double angle / channel, trapezoidal (S), cover-plated I, cold-formed hat,
+    Z (and box, I, L, pipe, T in S), hybrid I (S), concrete box / cross / L / pipe / tee, plate, rod, steel angle /
+    tee (E F). Double angle `width` is the overall width of the pair. ETABS / SAFE tubes use SetTube_1 (corner
+    radius) and fall back to SetTube.
+  - define_area_section: ribbed and waffle slabs (overall depth, stem widths, rib spacing, rib direction).
+  - define_auto_select_list (steel E S F; aluminum / cold-formed S; wall E F - a wall type is created first, as
+    SetWallAutoSelectList refuses a name that is not a wall section).
+  - set_area_section_design: shell rebar layout and covers; SAP2000 notional size.
+  - get_frame_sections reads every new shape (including auto-select lists); ribbed / waffle read back.
+- 8.22 Load-case completeness and results output:
+  - set_load_case_options: response-spectrum eccentricity (E S F), diaphragm eccentricities, damping overrides /
+    interpolated damping, modal-combination parameters (S), eigen parameters, nonlinear solution control, hinge
+    unloading and target force, direct-integration / FNA solution control, motion type and directional factors (S).
+    Options are checked against the case type. Hinge unloading reads 0 in all three programs after a set: not
+    compared, the answer says so.
+  - get_results: base_reactions_centroid; base reactions about a reference_point (computed from the global
+    reactions, as ETABS / SAFE ignore SetOptionBaseReactLoc).
+- 8.23 Section cuts: define_section_cut by group or quadrilateral (analysis / wall / spandrel / slab cut, result
+  point, side, local axes), delete; get_results section_cuts. Checked: cut shear H and moment H (L - z) of a
+  cantilever in all three programs.
+- 8.24 Design depth:
+  - design_operations: reset overwrites (E F; SAP2000 refused - its confirmation box blocks the call), set design
+    section / back to the analysis section, stop auto-selection, target displacements and periods. Design actions do
+    not unlock the model. SAP2000 27.1 GetTargetPeriod fails after a good set: the answer carries read_back_note.
+  - get_design_results: joint results (S), spandrels (E), slab span definitions (F).
+- 8.25 Detailing (E F): run_detailing (start / clear), get_detailing_results (summary, frames, slabs; bar summary by
+  size). OPEN: ETABS 23.3.2 made no detailing for the API-built test frame (GetDetailingAvailable False after
+  StartDetailing, 30 s); the tool says so. To be confirmed on a model detailed in the program.
+- 8.26 Functions: describe_code_spectrum / define_code_spectrum (every FuncRS code of the program, parameters from
+  the type library; read back from Func.GetValues), define_special_function (S: from file, periodic sine / cosine /
+  ramp / sawtooth / triangular / user periodic).
+- 8.27 Object completeness: delete_loads, reset_modifiers, set_material_damping, assign_coupled_springs (21 terms),
+  assign_frame_extras (S end skew / fireproofing / load transfer; E F column splice), assign_area_overwrites (S
+  thickness and offsets per point or joint pattern), assign_cable_loads (S), connect_points (S, on the given points
+  through the selection), select_objects previous (E S F), supported_points / parallel_to_axis / parallel_to_line
+  (S).
+
+CSI API facts (live, 7 Dec): SAP2000 GetModifiers fails once none are assigned; EditPoint.Connect / Disconnect act on
+the selection (the arrays are outputs; Connect also needs the connected objects selected); AreaObj.SetThickness / SetOffsets type 1 = joint pattern, 2 = per point;
+ETABS Detailing.GetDetailingAvailable answers a bool.
+
 ## 0.33.0 - 2026-12-05
 
 Behaviour changes:

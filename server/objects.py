@@ -719,10 +719,14 @@ PLANE_TOL = 1e-4
 class SelectP(Params):
     software: Software = SOFTWARE
     units: UnitPreset = UNITS
-    mode: Literal["clear", "names", "group", "all", "property", "coordinate_range", "plane", "invert"] = Field(
+    mode: Literal["clear", "names", "group", "all", "property", "coordinate_range", "plane", "invert", "previous",
+                  "supported_points", "parallel_to_axis", "parallel_to_line"] = Field(
         description=("clear | names (points / frames / areas below) | group | all | property (objects using a "
                      "section, property or material) | coordinate_range (objects inside a box) | plane (objects in "
-                     "the XY / XZ / YZ plane through a point) | invert (select what is not selected)"))
+                     "the XY / XZ / YZ plane through a point) | invert (select what is not selected) | previous (the "
+                     "program's previous selection)[[S: | supported_points (points restrained or on springs in the "
+                     "given DOF) | parallel_to_axis (lines parallel to global axes / planes) | parallel_to_line "
+                     "(lines parallel to a given frame)]]"))
     points: list[str] = Field(default=[], max_length=MAX, description="names mode: point names")
     frames: list[str] = Field(default=[], max_length=MAX, description="names mode: frame names")
     areas: list[str] = Field(default=[], max_length=MAX, description="names mode: area names")
@@ -739,6 +743,11 @@ class SelectP(Params):
         "coordinate_range: also objects that only cross the box"))
     plane: Literal["xy", "xz", "yz"] | None = Field(default=None, description="plane mode: xy | xz | yz")
     plane_point: str | None = Field(default=None, description="plane mode: a point the plane passes through")
+    support_dof: list[bool] | None = Field(default=None, min_length=6, max_length=6, description=(
+        "[[S:supported_points: [U1, U2, U3, R1, R2, R3] - points supported in any of the true DOF (default all)]]"))
+    parallel_to: list[Literal["x", "y", "z", "xy", "xz", "yz"]] | None = Field(default=None, min_length=1, description=(
+        "[[S:parallel_to_axis: global axes x / y / z and / or planes xy / xz / yz]]"))
+    line: str | None = Field(default=None, description="[[S:parallel_to_line: the frame the lines are parallel to]]")
     deselect: bool = Field(default=False, description="true: remove these from the selection instead")
     keep_existing: bool = Field(default=False, description=(
         "names / group / all / property / coordinate_range / plane: add to the current selection"))
@@ -749,7 +758,8 @@ class SelectP(Params):
     @model_validator(mode="after")
     def _check(self) -> "SelectP":
         need = {"property": ("property_kind", "property"), "coordinate_range": ("box",),
-                "plane": ("plane", "plane_point")}.get(self.mode, ())
+                "plane": ("plane", "plane_point"), "parallel_to_axis": ("parallel_to",),
+                "parallel_to_line": ("line",)}.get(self.mode, ())
         missing = [f for f in need if getattr(self, f) in (None, "")]
         if missing:
             raise ValueError(f"{self.mode} mode needs {', '.join(missing)}")
@@ -842,8 +852,9 @@ def _emulated_pick(sap: Any, p: SelectP) -> dict[str, list[str]]:
         "to show the user which objects an answer is about. The model is not changed. Answers with what is selected "
         "(counts and names).", "Objects", "edit", SelectP,
         options={"property_kind": {"link_property": "ES", "cable_property": "S", "tendon_property": "S",
-                                   "solid_property": "S"}},
-        fields={"include_intersections": "S"})
+                                   "solid_property": "S"},
+                 "mode": {"supported_points": "S", "parallel_to_axis": "S", "parallel_to_line": "S"}},
+        fields={"include_intersections": "S", "support_dof": "S", "parallel_to": "S", "line": "S"})
 def select_objects(p: SelectP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     if p.mode == "group":
@@ -865,7 +876,9 @@ def select_objects(p: SelectP) -> dict[str, Any]:
                 missing = sorted(set(names) - set(_names(sap, coll)))
                 if missing:
                     raise CSIValidationError(f"Not in the model ({coll[:-3].lower()}s): {missing[:20]}.")
-    clears = p.mode == "clear" or (p.mode != "invert" and not p.keep_existing and not p.deselect)
+    if p.mode == "parallel_to_line" and p.line not in set(_names(sap, "FrameObj")):
+        raise CSIValidationError(f"Frame '{p.line}' is not in the model.")
+    clears = p.mode == "clear" or (p.mode not in ("invert", "previous") and not p.keep_existing and not p.deselect)
     if p.dry_run:
         return _select_plan(sap, p, clears)
     if clears:
@@ -878,6 +891,17 @@ def select_objects(p: SelectP) -> dict[str, Any]:
             api_call("SelectObj.Group", sap.SelectObj.Group, p.group, p.deselect)
         elif p.mode == "invert":
             api_call("SelectObj.InvertSelection", sap.SelectObj.InvertSelection)
+        elif p.mode == "previous":          # 8.27
+            api_call("SelectObj.PreviousSelection", sap.SelectObj.PreviousSelection)
+        elif p.mode == "supported_points":
+            api_call("SelectObj.SupportedPoints", sap.SelectObj.SupportedPoints, list(p.support_dof or [True] * 6),
+                     "Global", p.deselect, True, True, True, True, True, True)
+        elif p.mode == "parallel_to_axis":
+            flags = [k in (p.parallel_to or []) for k in ("x", "y", "z", "xy", "xz", "yz")]
+            api_call("SelectObj.LinesParallelToCoordAxis", sap.SelectObj.LinesParallelToCoordAxis, flags, "Global",
+                     0.057, p.deselect)
+        elif p.mode == "parallel_to_line":
+            api_call("SelectObj.LinesParallelToLine", sap.SelectObj.LinesParallelToLine, p.line, p.deselect)
         elif p.mode == "names":
             for coll, names in lists:
                 obj = getattr(sap, coll)

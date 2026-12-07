@@ -49,6 +49,12 @@ RESULTS: dict[str, tuple[str, bool | str, list[str], str, str]] = {
                     "ESF", "modal displacements (arbitrary scale)"),
     "base_reactions": ("BaseReact", False, OBJ_HEAD + ["FX", "FY", "FZ", "MX", "MY", "MZ"], "ESF",
                        "base reaction totals"),
+    # 8.23: base reactions with the centroid of each reaction component; "~" = a single value in the output list
+    # (the global point GX GY GZ), skipped
+    "base_reactions_centroid": ("BaseReactWithCentroid", False, OBJ_HEAD + [
+        "FX", "FY", "FZ", "MX", "MY", "MZ", "~GX", "~GY", "~GZ", "XCentroidFX", "YCentroidFX", "ZCentroidFX",
+        "XCentroidFY", "YCentroidFY", "ZCentroidFY", "XCentroidFZ", "YCentroidFZ", "ZCentroidFZ"], "ESF",
+        "base reaction totals with the centroid (x, y, z) of each force component"),
     "modal_periods": ("ModalPeriod", False, OBJ_HEAD + ["Period", "Frequency", "CircFreq", "EigenValue"], "ESF",
                       "periods and frequencies"),
     "modal_mass_ratios": ("ModalParticipatingMassRatios", False, OBJ_HEAD +
@@ -145,7 +151,7 @@ class ResultsP(Params):
     software: Software = SOFTWARE
     result_type: Literal[
         "joint_displacements", "joint_reactions", "frame_forces", "frame_joint_forces", "area_forces",
-        "area_stresses", "mode_shapes", "base_reactions", "modal_periods", "modal_mass_ratios",
+        "area_stresses", "mode_shapes", "base_reactions", "base_reactions_centroid", "modal_periods", "modal_mass_ratios",
         "modal_participation_factors", "buckling_factors", "story_drifts", "joint_drifts", "pier_forces",
         "spandrel_forces", "section_cuts", "link_forces", "link_deformations", "link_joint_forces",
         "joint_velocities", "joint_accelerations", "joint_velocities_absolute", "joint_accelerations_absolute",
@@ -154,7 +160,7 @@ class ResultsP(Params):
         "area_stresses_layered", "panel_zone_forces", "panel_zone_deformations",
         "section_cuts_design", "modal_load_participation", "area_stresses_plane"] = Field(description=(
             "joint_displacements | joint_reactions | frame_forces | frame_joint_forces | area_forces | "
-            "area_stresses | mode_shapes | base_reactions | modal_periods | modal_mass_ratios | "
+            "area_stresses | mode_shapes | base_reactions | base_reactions_centroid | modal_periods | modal_mass_ratios | "
             "modal_participation_factors | buckling_factors | [[EF: story_drifts | joint_drifts | ]][[E: pier_forces | "
             "spandrel_forces | ]]section_cuts | link_forces | link_deformations | link_joint_forces | joint_velocities | "
             "joint_accelerations | joint_velocities_absolute | joint_accelerations_absolute | area_joint_forces | "
@@ -174,6 +180,9 @@ class ResultsP(Params):
     envelope_by_object: bool = Field(default=False, description=(
         "also give max / min of each component per object over the selected cases, steps and stations"))
     component: str | None = Field(default=None, description="sort the returned rows by |this component|, e.g. M3")
+    base_reaction_point: list[float] | None = Field(default=None, min_length=3, max_length=3, description=(
+        "base_reactions: [x, y, z] the moments are taken about (default: the program's setting, usually the "
+        "origin); worked out from the totals, the program's setting is not changed"))
     max_rows: int = Field(default=50, ge=1, le=2000, description="rows returned, default 50; statistics cover all")
     export: Literal["auto", "csv", "xlsx", "json", "none"] = Field(default="auto", description=(
         "write all rows to the output folder: auto (default) = CSV when the rows are cut | csv | xlsx | json | none"))
@@ -262,7 +271,7 @@ def _call(sap: Any, method: str, per_object: bool | str, cols: list[str], name: 
         raise TableError("Result exceeds the processing limit. Select fewer objects or cases.")
     if type(ret) is not int or (ret != 0 and not (ret == 1 and n == 0)):
         raise CSIApiError(f"Results.{method}", ret=ret)
-    arrays = [as_list(outs[i]) for i in range(1, 1 + len(cols))]
+    arrays = [as_list(outs[i]) for i, c in zip(range(1, 1 + len(cols)), cols) if not c.startswith("~")]
     lens = {len(a) for a in arrays}
     if len(lens) == 1 and lens.pop() > n:
         # SAP2000 27.1 AssembledJointMass (live_88, 29 Nov): n = 3 with arrays of 4 items. Keep the rows that name
@@ -303,7 +312,7 @@ def read_results(sap: Any, software: str, rt: str, cases: list[str], combos: lis
             rows = _call(sap, method, True, cols, group or _all_group(sap), ITEM_GROUP)
         else:
             rows = _call(sap, method, False, cols)
-    df = pd.DataFrame(rows, columns=cols)
+    df = pd.DataFrame(rows, columns=[c for c in cols if not c.startswith("~")])
     for c in df.columns:
         if c in NUMERIC_IDS or c not in TEXT_COLUMNS:
             df[c] = pd.to_numeric(df[c], errors="coerce")
@@ -336,7 +345,9 @@ def _governing(df, comps: list[str], where: list[str]) -> dict[str, Any]:
         "The user's output selection is put back.", "Results", "read", ResultsP, long_running=True,
         options={"result_type": {k: v[3] for k, v in RESULTS.items() if v[3] != "ESF"}})
 def get_results(p: ResultsP) -> dict[str, Any]:
+    import pandas as pd
     sap = bridge.sap_model(p.software)
+    reference_point: list[float] = []
     if not bridge.is_locked(sap):
         raise TableError("The model has no analysis results.", hint="Run run_analysis first (with the user's go-ahead).")
     cases, combos = _selection(sap, p.load_cases_or_combos)
@@ -346,15 +357,34 @@ def get_results(p: ResultsP) -> dict[str, Any]:
     not_run = [c for c in cases if status.get(c) != "Finished"]
     if not_run:
         raise TableError(f"These cases have no results: {not_run}.", hint="Run them, or leave them out.")
+    if p.base_reaction_point is not None and p.result_type not in ("base_reactions", "base_reactions_centroid"):
+        raise TableError("base_reaction_point applies to result_type base_reactions / base_reactions_centroid.")
     with bridge.units_scope(sap, p.units):
         df = read_results(sap, p.software, p.result_type, cases, combos, p.step_option, p.names, p.group)
+        if p.base_reaction_point is not None and not df.empty:
+            # 8.22: moments about the designer's point from the totals: M_P = M_G + (G - P) x F, G = the program's
+            # reference point (Results.Setup.GetOptionBaseReactLoc). ETABS / SAFE ignore SetOptionBaseReactLoc for
+            # BaseReact (live_822, 7 Dec: 30 kNm about the origin and about the top); SAP2000 applies it - the
+            # formula gives the same there and needs no change of the user's setting.
+            g = api_call("Results.Setup.GetOptionBaseReactLoc", sap.Results.Setup.GetOptionBaseReactLoc)
+            dx, dy, dz = (float(g[i]) - float(p.base_reaction_point[i]) for i in range(3))
+            fx, fy, fz = (pd.to_numeric(df[c], errors="coerce") for c in ("FX", "FY", "FZ"))
+            df["MX"] = pd.to_numeric(df["MX"], errors="coerce") + dy * fz - dz * fy
+            df["MY"] = pd.to_numeric(df["MY"], errors="coerce") + dz * fx - dx * fz
+            df["MZ"] = pd.to_numeric(df["MZ"], errors="coerce") + dx * fy - dy * fx
+            reference_point = [float(g[i]) for i in range(3)]
     method, _, cols, _, desc = RESULTS[p.result_type]
+    cols = [c for c in cols if not c.startswith("~")]
     ids = [c for c in cols if not _is_value(c)]
     comps = [c for c in cols if _is_value(c)]
     res: dict[str, Any] = {"software": p.software, "result_type": p.result_type, "description": desc,
                            "source": f"Results.{method}", "units": describe_units(p.units),
                            "cases": cases, "combinations": combos, "step_option": p.step_option,
-                           "total_rows": int(len(df))}
+                           "total_rows": int(len(df)),
+                           **({"base_reaction_point": p.base_reaction_point,
+                               "moments_note": f"MX MY MZ about {p.base_reaction_point}: M_P = M_G + (G - P) x F "
+                                               f"from the program's totals about G = {reference_point}"}
+                              if p.base_reaction_point and not df.empty else {})}
     if df.empty:
         res.update(rows=[], governing={}, note="No rows for this selection (check the cases / combinations and "
                                                "that these objects exist in the analysis).")

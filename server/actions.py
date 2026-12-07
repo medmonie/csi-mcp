@@ -1022,3 +1022,10 @@ import design_forces  # noqa: E402,F401 - get_design_forces (roadmap 8.19)
 import sap818  # noqa: E402,F401 - roadmap 8.18 assignments and loads
 import links817  # noqa: E402,F401 - roadmap 8.17 link types, options and loads
 import cracked  # noqa: E402,F401 - cracked slab analysis (ETABS / SAFE)
+import props821  # noqa: E402,F401 - roadmap 8.21 auto-select lists, area section design settings
+import cases822  # noqa: E402,F401 - roadmap 8.22 load case options
+import cuts823  # noqa: E402,F401 - roadmap 8.23 section cuts
+import design824  # noqa: E402,F401 - roadmap 8.24 design operations
+import detailing825  # noqa: E402,F401 - roadmap 8.25 ETABS / SAFE detailing
+import funcs826  # noqa: E402,F401 - roadmap 8.26 code spectra, functions from file, periodic functions
+import objects827  # noqa: E402,F401 - roadmap 8.27 object completeness

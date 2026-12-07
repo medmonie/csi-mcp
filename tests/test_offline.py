@@ -1871,7 +1871,8 @@ def test_022_section_designer_sap_only():
 def test_0221_help_without_topic_is_an_index():
     index = call("help")
     assert set(index["readActions"]) >= {"get_model_status"} and "connect" in index["editActions"]
-    assert isinstance(index["editActions"]["connect"], str) and len(json.dumps(index)) < 40_000
+    # 60,000 since 8.21 (Dec 2026): the index is read only on request; the tool description is the short one
+    assert isinstance(index["editActions"]["connect"], str) and len(json.dumps(index)) < 60_000
     assert "params" in call("help", {"topic": "all"})["readActions"]["get_model_status"]
     assert "params" in call("help", {"topic": "connect"})["connect"]
 
@@ -3130,3 +3131,190 @@ def test_default_design_combinations_only_when_asked():
     bad = call("set_design_settings", {"software": "ETABS", "kind": "composite_column",
                                        "add_default_combinations": True})
     assert bad["_error"] and "23.3.2" in bad["message"]
+
+
+# --------------------------------------------------------------------------- 8.21: section library, auto-select lists
+def test_821_shape_setters_follow_the_type_libraries():
+    """Every new shape's setter exists in each program it is offered to, with its argument count."""
+    import json
+    from pathlib import Path
+    import definitions as d
+    libs = {k: json.loads((Path(__file__).parent.parent / "docs" / "api" / f"{k}v1.json").read_text())
+            for k in ("ETABS", "SAP2000", "SAFE")}
+    letter = {"E": "ETABS", "S": "SAP2000", "F": "SAFE"}
+    p = d.FrameSectionP(software="SAP2000", name="X", shape="double_angle", material="S", depth=1, width=1,
+                        flange_thickness=0.1, web_thickness=0.1, distance=0.01)
+    for shape, build in d.EXTRA_SHAPES.items():
+        meth, args = build(p.model_copy(update={"shape": shape, "base_section": "B", "lip_angle": 90,
+                                                "web_thickness_tip": 0.1, "lip_depth": 0.1,
+                                                "bottom_width": 0.5,
+                                                "cover_top": d.CoverPlate(thickness=0.01, width=0.2),
+                                                "cover_bottom": d.CoverPlate(thickness=0.01, width=0.2)}))
+        for L in d.SHAPE_PROGRAMS.get(shape, "ESF"):
+            m = libs[letter[L]]["cPropFrame"]["methods"]
+            m = m if isinstance(m, dict) else {x["name"]: x for x in m}
+            assert meth in m, (shape, L, meth)
+            ps = m[meth] if isinstance(m[meth], list) else m[meth]["params"]
+            need = [x for x in ps if not x.get("optional") and x["name"] != "pRetVal"]
+            assert len(need) == 1 + len(args), (shape, L, meth, len(need), len(args))
+
+
+def test_821_double_angle_and_auto_select_list():
+    sap = fresh("SAP2000")
+    r = call("define_frame_section", {"software": "SAP2000", "name": "2L100", "shape": "double_angle",
+                                      "material": "A615Gr60", "depth": 0.1, "width": 0.1, "flange_thickness": 0.01,
+                                      "web_thickness": 0.01, "distance": 0.012})
+    assert "_error" not in r, r
+    assert r["read_back"]["type"] == "DoubleAngle" and r["read_back"]["distance"] == 0.012
+    bad = call("define_frame_section", {"software": "SAP2000", "name": "P1", "shape": "plate", "material": "A615Gr60",
+                                        "depth": 0.02, "width": 0.3})
+    assert bad["_error"] and "not available in SAP2000" in str(bad)
+    miss = call("define_frame_section", {"software": "SAP2000", "name": "2L", "shape": "double_angle",
+                                         "material": "A615Gr60", "depth": 0.1, "width": 0.1, "flange_thickness": 0.01,
+                                         "web_thickness": 0.01})
+    assert miss["_error"] and "distance" in str(miss)
+    a = call("define_auto_select_list", {"software": "SAP2000", "name": "AUTO1", "sections": ["2L100", "B300x600"]})
+    assert "_error" not in a, a
+    assert a["read_back"] == {"sections": ["2L100", "B300x600"], "start_section": "Median"}
+    g = call("get_definition_details", {"software": "SAP2000", "kind": "frame_sections", "names": ["AUTO1"]})
+    assert "AUTO1" in str(g) and "auto_select" in str(g)
+    no = call("define_auto_select_list", {"software": "SAP2000", "name": "AUTO2", "sections": ["NOPE"]})
+    assert no["_error"] and "NOPE" in str(no)
+    wall = call("define_auto_select_list", {"software": "SAP2000", "name": "W", "kind": "wall", "sections": ["x"]})
+    assert wall["_error"] and "not available in SAP2000" in str(wall)
+
+
+def test_821_ribbed_slab_and_shell_design():
+    sap = fresh("ETABS")
+    r = call("define_area_section", {"software": "ETABS", "name": "RIB", "kind": "slab", "material": "C30",
+                                     "thickness": 0.08, "slab_type": "ribbed", "overall_depth": 0.4,
+                                     "stem_width_top": 0.15, "stem_width_bottom": 0.12, "rib_spacing": 0.6})
+    assert "_error" not in r, r
+    assert r["read_back"]["ribbed"]["overall_depth"] == 0.4 and r["read_back"]["subtype"] == 3
+    bad = call("define_area_section", {"software": "ETABS", "name": "R2", "kind": "slab", "material": "C30",
+                                       "thickness": 0.08, "slab_type": "waffle", "overall_depth": 0.4,
+                                       "stem_width_top": 0.15, "stem_width_bottom": 0.12, "rib_spacing": 0.6})
+    assert bad["_error"] and "rib_spacing_2" in str(bad)
+    flat = call("define_area_section", {"software": "ETABS", "name": "S3", "kind": "slab", "material": "C30",
+                                        "thickness": 0.2, "overall_depth": 0.4})
+    assert flat["_error"] and "ribbed and waffle" in str(flat)
+    d = call("set_area_section_design", {"software": "ETABS", "name": "Slab200", "rebar_material": "A615Gr60",
+                                         "layout": "two_layers", "cover_top_1": 0.03, "cover_top_2": 0.04,
+                                         "cover_bottom_1": 0.03, "cover_bottom_2": 0.04})
+    assert "_error" not in d, d
+    assert d["read_back"]["shell_design"]["layout"] == "two_layers"
+    half = call("set_area_section_design", {"software": "ETABS", "name": "Slab200", "rebar_material": "A615Gr60",
+                                            "layout": "one_layer"})
+    assert half["_error"] and "four covers" in str(half)
+    ns = call("set_area_section_design", {"software": "ETABS", "name": "Slab200",
+                                          "notional_size": {"type": "auto", "value": 1}})
+    assert ns["_error"] and "does not apply in ETABS" in str(ns)
+
+
+# --------------------------------------------------------------------------- 8.22: load case options
+def test_822_case_options_follow_the_type_libraries():
+    """Every setter set_load_case_options calls exists in the programs it is offered to, with its argument count."""
+    import json
+    import re
+    from pathlib import Path
+    src = (Path(__file__).parent.parent / "server" / "cases822.py").read_text()
+    libs = {k: json.loads((Path(__file__).parent.parent / "docs" / "api" / f"{k}v1.json").read_text())
+            for k in ("ETABS", "SAP2000", "SAFE")}
+    iface = {"ResponseSpectrum": "cCaseResponseSpectrum", "ModalEigen": "cCaseModalEigen",
+             "StaticNonlinear": "cCaseStaticNonlinear", "StaticNonlinearStaged": "cCaseStaticNonlinearStaged",
+             "DirHistNonlinear": "cCaseDirectHistoryNonlinear", "ModHistNonlinear": "cCaseModalHistoryNonlinear",
+             "ModHistLinear": "cCaseModalHistoryLinear", "Moving": "cCaseMovingLoad"}
+    def has(i, m):
+        meths = [libs[k].get(iface[i], {}).get("methods", {}) for k in libs]
+        return any(m in (x if isinstance(x, dict) else {y["name"] for y in x}) for x in meths)
+    plain = set(re.findall(r'"LoadCases\.(\w+)\.(\w+)"', src))
+    computed = set(re.findall(r'f"LoadCases\.\{iface\}\.(\w+)"', src))
+    assert len(plain) > 15 and len(computed) > 5
+    for i, m in plain:
+        assert has(i, m), (i, m)
+    for m in computed:      # {iface} is one of the nonlinear static or the spectrum / modal history interfaces
+        assert any(has(i, m) for i in ("StaticNonlinear", "StaticNonlinearStaged", "ResponseSpectrum",
+                                       "ModHistLinear")), m
+
+
+def test_822_case_options_validation():
+    fresh("SAP2000")
+    r = call("set_load_case_options", {"software": "SAP2000", "name": "X"})
+    assert r["_error"] and "at least one option" in str(r)
+    r = call("set_load_case_options", {"software": "ETABS", "name": "X",
+                                       "damping_overrides": [{"mode": 1, "damping": 0.02}]})
+    assert r["_error"] and "does not apply in ETABS" in str(r)
+    r = call("set_load_case_options", {"software": "SAP2000", "name": "X", "damping_overrides": [
+        {"mode": 1, "damping": 0.02}, {"mode": 1, "damping": 0.03}]})
+    assert r["_error"] and "each mode once" in str(r)
+    r = call("set_load_case_options", {"software": "SAP2000", "name": "X", "damping_interpolated": {
+        "by": "period", "points": [[1, 0.05], [0.5, 0.05]]}})
+    assert r["_error"] and "increasing" in str(r)
+    r = call("get_results", {"software": "SAP2000", "result_type": "joint_reactions", "base_reaction_point": [0, 0, 1]})
+    assert r["_error"]
+
+
+# --------------------------------------------------------------------------- 8.23 / 8.24
+def test_823_section_cut_and_824_design_operations_validation():
+    fresh("SAP2000")
+    r = call("define_section_cut", {"software": "SAP2000", "name": "C"})
+    assert r["_error"] and "needs group" in str(r)
+    r = call("define_section_cut", {"software": "SAP2000", "name": "C", "operation": "delete", "group": "G"})
+    assert r["_error"] and "only the name" in str(r)
+    r = call("define_section_cut", {"software": "SAP2000", "name": "C", "group": "G",
+                                    "quad": [[0, 0, 0], [1, 0, 0], [1, 1], [0, 1, 0]]})
+    assert r["_error"]
+    r = call("define_section_cut", {"software": "SAP2000", "name": "C", "group": "G", "design_angle": 30})
+    assert r["_error"] and "design cuts" in str(r)
+    r = call("design_operations", {"software": "SAP2000", "kind": "steel_frame", "operation": "set_design_section",
+                                   "names": ["F1"]})
+    assert r["_error"] and "section (from the designer)" in str(r)
+    r = call("design_operations", {"software": "SAP2000", "kind": "steel_frame", "operation": "target_periods",
+                                   "target_periods": [{"mode": 1, "period": 0.5}]})
+    assert r["_error"] and "modal_case" in str(r)
+
+
+def test_823_results_layout_skips_single_values():
+    import results
+    cols = results.RESULTS["base_reactions_centroid"][2]
+    assert [c for c in cols if c.startswith("~")] == ["~GX", "~GY", "~GZ"]
+    assert cols.index("~GX") == cols.index("MZ") + 1
+
+
+# --------------------------------------------------------------------------- 8.25 - 8.27
+def test_825_827_validation():
+    fresh("SAP2000")
+    r = call("run_detailing", {"software": "SAP2000"})
+    assert r["_error"]
+    r = call("delete_loads", {"software": "SAP2000", "object_type": "frame", "load_types": ["uniform"],
+                              "load_pattern": "DEAD", "names": ["F1"]})
+    assert r["_error"] and "frame load types" in str(r)
+    r = call("delete_loads", {"software": "ETABS", "object_type": "frame", "load_types": ["gravity"],
+                              "load_pattern": "Dead", "names": ["F1"]})
+    assert r["_error"] and "cannot be removed in ETABS" in str(r)
+    m = [[0.0] * 6 for _ in range(6)]
+    m[0][1] = 1.0
+    r = call("assign_coupled_springs", {"software": "SAP2000", "points": ["1"], "matrix": m})
+    assert r["_error"] and "symmetric" in str(r)
+    r = call("assign_frame_extras", {"software": "ETABS", "frames": ["F1"], "end_skew": [1, 2]})
+    assert r["_error"] and "does not apply in ETABS" in str(r)
+    r = call("assign_frame_extras", {"software": "ETABS", "frames": ["F1"], "column_splice": "height"})
+    assert r["_error"] and "splice_height" in str(r)
+    r = call("define_special_function", {"software": "SAP2000", "name": "S", "source": "periodic", "shape": "sine",
+                                         "period": 1})
+    assert r["_error"] and "steps_per_cycle" in str(r)
+    r = call("assign_area_overwrites", {"software": "SAP2000", "areas": ["A1"], "thickness": [0.1, 0.1, 0.1],
+                                        "remove_thickness": True})
+    assert r["_error"] and "one thickness option" in str(r)
+    r = call("select_objects", {"software": "SAP2000", "mode": "parallel_to_axis"})
+    assert r["_error"] and "parallel_to" in str(r)
+    r = call("select_objects", {"software": "ETABS", "mode": "supported_points"})
+    assert r["_error"] and "not available in ETABS" in str(r)
+
+
+def test_826_coupled_spring_term_order():
+    import objects827
+    m = [[10 * i + j for j in range(6)] for i in range(6)]
+    m = [[min(a, b) for a, b in zip(r, c)] for r, c in zip(m, zip(*m))]     # symmetric
+    k = objects827._k21(m)
+    assert len(k) == 21 and k[:6] == [m[0][0], m[0][1], m[1][1], m[0][2], m[1][2], m[2][2]] and k[-1] == m[5][5]

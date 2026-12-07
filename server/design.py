@@ -671,6 +671,23 @@ def concrete_results(sap: Any, calls: list[tuple[str, int]]) -> tuple[list[dict[
     return beams, cols
 
 
+def joint_results(sap: Any, calls: list[tuple[str, int]]) -> list[dict[str, Any]]:
+    """8.24: beam-column joint shear and beam / column capacity ratios (DesignConcrete.GetSummaryResultsJoint)."""
+    rows: list[dict[str, Any]] = []
+    for n, it in calls:
+        o = _try(sap, "DesignConcrete.GetSummaryResultsJoint", n, 0, [], [], [], [], [], [], [], [], [], [], [], it)
+        if not o or not o[0]:
+            continue
+        for i in range(int(o[0])):
+            rows.append({"Frame": str(_arr(o, 1)[i]), "JointShearComboMajor": str(_arr(o, 2)[i]),
+                         "JointShearRatioMajor": float(_arr(o, 3)[i]), "JointShearComboMinor": str(_arr(o, 4)[i]),
+                         "JointShearRatioMinor": float(_arr(o, 5)[i]), "BCCapacityComboMajor": str(_arr(o, 6)[i]),
+                         "BCCapacityRatioMajor": float(_arr(o, 7)[i]), "BCCapacityComboMinor": str(_arr(o, 8)[i]),
+                         "BCCapacityRatioMinor": float(_arr(o, 9)[i]), "Error": str(_arr(o, 10)[i] or ""),
+                         "Warning": str(_arr(o, 11)[i] or "")})
+    return rows
+
+
 def frame_ratios(kind: str, rows: dict[str, list[dict[str, Any]]]) -> dict[str, float]:
     """Governing D/C per frame (steel: max ratio; concrete columns: max PMM ratio in check mode)."""
     out: dict[str, float] = {}
@@ -784,6 +801,7 @@ def gather_results(sap: Any, sw: str, kind: str, names: list[str] | None, group:
             out["steel"] = steel_results(sap, calls, COLL[kind])
         elif kind == "concrete_frame":
             out["beams"], out["columns"] = concrete_results(sap, calls)
+            out["joints"] = joint_results(sap, calls)
         elif kind == "composite_column":
             out["composite_columns"] = composite_column_results(sap, sw, out["code"], names)
         elif kind == "concrete_shell":
@@ -794,20 +812,29 @@ def gather_results(sap: Any, sw: str, kind: str, names: list[str] | None, group:
             keys = ("Story", "Strip", "Span", "Location", "FTopCombo", "FTopMoment", "FTopArea", "FBotCombo",
                     "FBotMoment", "FBotArea", "VCombo", "VForce", "VArea", "Status", "Layer")
             out["strips"] = [dict(zip(keys, vals)) for vals in zip(*(as_list(o[i]) for i in range(15)))] if o else []
+            o = _try(sap, "DesignConcreteSlab.GetSummaryResultsSpanDefinition", *([[]] * 10))     # 8.24
+            keys = ("Story", "Strip", "Span", "SpanLength", "StartDistance", "EndDistance", "X1", "Y1", "X2", "Y2")
+            out["spans"] = [dict(zip(keys, vals)) for vals in zip(*(as_list(o[i]) for i in range(10)))] if o else []
             out["punching"] = punching_results(sap, sw)
         elif kind == "shear_wall":
             o = _try(sap, "DesignShearWall.GetPierSummaryResults", *([[]] * 39))
             keys = ("Story", "Pier", "Station", "DesignType", "PierSecType", "EdgeBar", "EndBar", "BarSpacing",
                     "ReinfPercent", "CurrPercent", "DCRatio")
             out["piers"] = [dict(zip(keys, vals)) for vals in zip(*(as_list(o[i]) for i in range(11)))] if o else []
+            o = _try(sap, "DesignShearWall.GetSpandrelSummaryResults", *([[]] * 20))     # 8.24
+            keys = ("Story", "Spandrel", "Station", "TopRebar", "TopRebarRatio", "TopRebarCombo", "MuTop", "BotRebar",
+                    "BotRebarRatio", "BotRebarCombo", "MuBot", "AVert", "AHorz", "ShearCombo", "Vu", "ADiag",
+                    "ShearDiagCombo", "VuDiag", "Warning", "Error")
+            out["spandrels"] = ([dict(zip(keys, vals)) for vals in zip(*(as_list(o[i]) for i in range(20)))]
+                                if o else [])
     return out
 
 
 @action("get_design_results", "Design results per member from the program's design (run_design first): steel D/C "
         "ratios with type, location, governing combination, design section, errors / warnings; concrete beam "
-        "rebar areas (top, bottom, shear, torsion) and column PMM area or D/C ratio and shear rebar[[EF:; slab "
-        "strip flexure and shear, and punching shear; composite column PMM / axial / moment / shear ratios]][[E:; "
-        "shear wall piers]]; concrete shell reinforcement and shear from the program's shell design tables. States the code, combinations and units; exports to "
+        "rebar areas (top, bottom, shear, torsion), column PMM area or D/C ratio and shear rebar, beam-column "
+        "joint ratios[[EF:; slab strip flexure and shear, span definitions and punching shear; composite column "
+        "PMM / axial / moment / shear ratios]][[E:; shear wall piers and spandrels]]; concrete shell reinforcement and shear from the program's shell design tables. States the code, combinations and units; exports to "
         "CSV / XLSX.", "Design", "read", ResultsP,
         options={"kind": KIND_OPTIONS})
 def get_design_results(p: ResultsP) -> dict[str, Any]:
@@ -822,7 +849,8 @@ def get_design_results(p: ResultsP) -> dict[str, Any]:
         if not ok:
             raise CSIValidationError("No design results: run_design first (after the analysis).")
     data = gather_results(sap, p.software, p.kind, p.names, p.group, p.units)
-    lists = [k for k in ("steel", "beams", "columns", "strips", "piers", "composite_columns") if k in data]
+    lists = [k for k in ("steel", "beams", "columns", "joints", "strips", "spans", "piers", "spandrels",
+                         "composite_columns") if k in data]
     out: dict[str, Any] = {k: v for k, v in data.items() if k not in lists}
     files = []
     for k in lists:

@@ -28,7 +28,94 @@ MAT_TYPES = {1: "Steel", 2: "Concrete", 3: "NoDesign", 4: "Aluminum", 5: "ColdFo
              8: "Masonry"}
 FRAME_PROP_TYPES = {1: "I", 2: "Channel", 3: "Tee", 4: "Angle", 5: "DoubleAngle", 6: "Box", 7: "Pipe",
                     8: "Rectangular", 9: "Circle", 10: "General", 11: "DoubleChannel", 12: "Auto", 13: "SD",
-                    14: "Variable", 15: "Joist", 16: "Bridge"}
+                    14: "Variable", 15: "Joist", 16: "Bridge", 17: "ColdC", 18: "ColdDoubleC", 19: "ColdZ",
+                    20: "ColdL", 21: "ColdDoubleL", 22: "ColdHat", 23: "CoverPlatedI", 24: "PrecastI",
+                    25: "PrecastU", 26: "HybridI", 27: "HybridU", 28: "ConcreteL", 29: "FilledTube",
+                    30: "FilledPipe", 31: "EncasedRectangle", 32: "EncasedCircle", 33: "BucklingRestrainedBrace",
+                    34: "CoreBrace", 35: "ConcreteTee", 36: "ConcreteBox", 37: "ConcretePipe", 38: "ConcreteCross",
+                    39: "SteelPlate", 40: "SteelRod", 41: "PrecastSuperT", 42: "ColdBox", 43: "ColdI",
+                    44: "ColdPipe", 45: "ColdT", 46: "Trapezoidal", 47: "PrecastBox"}
+# type name -> (getter, output names, first output used): the shapes' own getters (8.21); the numbers 17-47 follow
+# CSI's eFramePropType and are confirmed per shape by tests/diag_821.py
+FRAME_DETAIL = {
+    "Channel": ("GetChannel", ("t3_depth", "t2_width", "tf", "tw"), 2),
+    "Tee": ("GetTee", ("t3_depth", "t2_width", "tf", "tw"), 2),
+    "Angle": ("GetAngle", ("t3_depth", "t2_width", "tf", "tw"), 2),
+    "DoubleAngle": ("GetDblAngle", ("t3_depth", "t2_width", "tf", "tw", "distance"), 2),
+    "DoubleChannel": ("GetDblChannel", ("t3_depth", "t2_width", "tf", "tw", "distance"), 2),
+    "Trapezoidal": ("GetTrapezoidal", ("t3_depth", "t2_width", "t2b"), 2),
+    "CoverPlatedI": ("GetCoverPlatedI", ("base_section", "fy_top_flange", "fy_web", "fy_bottom_flange",
+                                         "top_plate_thickness", "top_plate_width", "top_plate_material",
+                                         "bottom_plate_thickness", "bottom_plate_width", "bottom_plate_material"), 0),
+    "ColdC": ("GetColdC", ("t3_depth", "t2_width", "thickness", "corner_radius", "lip_depth"), 2),
+    "ColdHat": ("GetColdHat", ("t3_depth", "t2_width", "thickness", "corner_radius", "lip_depth"), 2),
+    "ColdZ": ("GetColdZ", ("t3_depth", "t2_width", "thickness", "corner_radius", "lip_depth", "lip_angle"), 2),
+    "ColdBox": ("GetColdBox", ("t3_depth", "t2_width", "thickness", "corner_radius"), 2),
+    "ColdI": ("GetColdI", ("t3_depth", "t2_width", "t2b", "thickness", "corner_radius"), 2),
+    "ColdL": ("GetColdL", ("t3_depth", "thickness", "corner_radius", "lip_depth"), 2),
+    "ColdPipe": ("GetColdPipe", ("t3_depth", "thickness"), 2),
+    "ColdT": ("GetColdT", ("t3_depth", "t2_width", "thickness", "corner_radius"), 2),
+    "HybridI": ("GetHybridISection", ("top_flange_material", "web_material", "bottom_flange_material", "t3_depth",
+                                      "t2_width", "tf", "tw", "t2b", "tfb"), 0),
+    "ConcreteBox": ("GetConcreteBox", ("t3_depth", "t2_width", "tf", "tw"), 2),
+    "ConcreteCross": ("GetConcreteCross", ("t3_depth", "t2_width", "tf", "tw"), 2),
+    "ConcreteL": ("GetConcreteL", ("t3_depth", "t2_width", "tf", "tw", "tw_tip", "mirror_about_2",
+                                   "mirror_about_3"), 2),
+    "ConcretePipe": ("GetConcretePipe", ("t3_depth", "tw"), 2),
+    "ConcreteTee": ("GetConcreteTee", ("t3_depth", "t2_width", "tf", "tw", "tw_tip", "mirror_about_3"), 2),
+    "SteelPlate": ("GetPlate", ("t3_depth", "t2_width"), 2),
+    "SteelRod": ("GetRod", ("t3_depth",), 2),
+    "SteelAngle": ("GetSteelAngle", ("t3_depth", "t2_width", "tf", "tw", "fillet_radius", "mirror_about_2",
+                                     "mirror_about_3"), 2),
+}
+# ETABS / SAFE report steel angles and tees made by SetSteelAngle / SetSteelTee under the plain Angle / Tee codes
+# (unconfirmed); their getters are tried after the plain one fails
+FRAME_DETAIL_ALT = {"Angle": ("GetSteelAngle", FRAME_DETAIL["SteelAngle"][1], 2),
+                    "Tee": ("GetSteelTee", ("t3_depth", "t2_width", "tf", "tw", "fillet_radius", "mirror_about_3"), 2)}
+AUTO_SELECT_GETTERS = ("GetAutoSelectSteel", "GetAutoSelectAluminum", "GetAutoSelectColdFormed")
+
+
+def _value(v: Any) -> Any:
+    if isinstance(v, bool) or isinstance(v, str):
+        return v
+    try:
+        return _r(v)
+    except (TypeError, ValueError):
+        return v
+
+
+def frame_detail(sap: Any, rec: dict[str, Any]) -> None:
+    """The shape's own getter: what a generic read (bulk table / rectangle-I-tube getters) leaves out."""
+    t = rec.get("type")
+    if t == "Auto":
+        for meth in AUTO_SELECT_GETTERS:
+            g = _try(sap, f"PropFrame.{meth}", rec["name"])
+            if g and as_list(g[1]):
+                rec["auto_select"] = {"sections": [str(x) for x in as_list(g[1])], "start_section": str(g[2]),
+                                      "kind": meth[len("GetAutoSelect"):].lower()}
+                return
+        return
+    if str(t) in ("0", "None", ""):
+        # ETABS / SAFE give a trapezoidal section type 0 and GetTypeOAPI answers 1 for it (live_821, 7 Dec):
+        # recognise it by its own getter
+        g = _try(sap, "PropFrame.GetTrapezoidal", rec["name"])
+        if g:
+            rec["type"] = "Trapezoidal"
+            for k, v in zip(FRAME_DETAIL["Trapezoidal"][1], g[2:5]):
+                rec[k] = _value(v)
+            for k in ("tf", "tw", "tfb"):
+                rec.pop(k, None)
+        return
+    for table in (FRAME_DETAIL, FRAME_DETAIL_ALT):
+        spec = table.get(str(t))
+        if not spec:
+            continue
+        meth, keys, first = spec
+        g = _try(sap, f"PropFrame.{meth}", rec["name"])
+        if g:
+            for k, v in zip(keys, g[first:first + len(keys)]):
+                rec.setdefault(k, _value(v))
+            return
 COMBO_TYPES = {0: "LinearAdd", 1: "Envelope", 2: "AbsAdd", 3: "SRSS", 4: "RangeAdd"}
 OBJECT_TYPES = {1: "point", 2: "frame", 3: "cable", 4: "tendon", 5: "area", 6: "solid", 7: "link"}
 DOF = ("U1", "U2", "U3", "R1", "R2", "R3")
@@ -680,6 +767,8 @@ def read_frame_sections(sap: Any, sw: str, names: list[str] | None) -> list[dict
                     rec.update({k: _r(v) for k, v in zip(keys, g[2:2 + len(keys)])})
             out.append(rec)
     for rec in out:
+        if rec.get("type") not in ("I", "Box", "Pipe", "Rectangular", "Circle", "General", "SD", "Variable"):
+            frame_detail(sap, rec)
         m = _try(sap, "PropFrame.GetMaterial", rec["name"])
         rec["material"] = str(m[0]) if m else ""
         sm = _try(sap, "PropFrame.GetModifiers", rec["name"], [0.0] * 8) or \
@@ -739,6 +828,14 @@ def read_area_sections(sap: Any, sw: str, names: list[str] | None) -> list[dict[
                 rec.pop("bending_thickness", None)
                 if not rec.get("material"):
                     rec.pop("material", None)
+        elif rec.get("kind") == "slab" and rec.get("subtype") in (3, 4):      # 8.21 ribbed / waffle
+            ribbed = rec["subtype"] == 3
+            g = _try(sap, "PropArea.GetSlabRibbed" if ribbed else "PropArea.GetSlabWaffle", n)
+            if g:
+                keys = ("overall_depth", "slab_thickness", "stem_width_top", "stem_width_bottom") + (
+                    ("rib_spacing", "ribs_parallel_to") if ribbed else ("rib_spacing_1", "rib_spacing_2"))
+                rec["ribbed" if ribbed else "waffle"] = {k: (int(v) if k == "ribs_parallel_to" else _r(v))
+                                                         for k, v in zip(keys, g)}
         elif rec.get("kind") == "deck":
             from area_material import read_deck
             deck = read_deck(sap, n)
