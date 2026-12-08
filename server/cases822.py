@@ -98,6 +98,12 @@ class DHSolution(Params):
     line_search_tolerance: float = Field(default=0.1, gt=0, lt=1, description="line-search acceptance tolerance")
     line_search_step_factor: float = Field(default=1.618, gt=1, description="line-search step factor")
 
+    @model_validator(mode="after")
+    def _check_substep(self) -> "DHSolution":
+        if self.min_substep > self.max_substep:
+            raise ValueError("min_substep must not exceed max_substep")
+        return self
+
 
 class FNASolution(Params):
     static_period: float = Field(ge=0, description="static period (time; 0 = none)")
@@ -108,6 +114,14 @@ class FNASolution(Params):
     max_iterations: int = Field(ge=1, description="maximum iteration limit")
     min_iterations: int = Field(ge=1, description="minimum iteration limit")
     convergence_factor: float = Field(gt=0, le=1, description="convergence factor")
+
+    @model_validator(mode="after")
+    def _check_bounds(self) -> "FNASolution":
+        if self.min_iterations > self.max_iterations:
+            raise ValueError("min_iterations must not exceed max_iterations")
+        if self.max_substep > 0 and self.min_substep > self.max_substep:
+            raise ValueError("min_substep must not exceed max_substep")
+        return self
 
 
 class TargetForce(Params):
@@ -296,6 +310,8 @@ def set_load_case_options(p: CaseOptionsP) -> dict[str, Any]:
             if miss:
                 raise CSIValidationError(f"Diaphragms not defined: {miss}", hint="define_diaphragm makes one.")
         before = read_case_options(sap, p.name, kind, sub)
+        if p.modal_combination_parameters and "modal_combination_parameters" not in before:
+            raise CSIValidationError(f"The modal combination of '{p.name}' could not be read.")
         given = {k: (v.model_dump() if hasattr(v, "model_dump") else
                      [x.model_dump() for x in v] if isinstance(v, list) else v)
                  for k in OPTION_CASES if (v := getattr(p, k)) is not None}
@@ -304,7 +320,7 @@ def set_load_case_options(p: CaseOptionsP) -> dict[str, Any]:
         if p.dry_run:
             return _dry(plan, model_locked=bridge.is_locked(sap))
         snap, was_locked = _start_edit(p, sap, "before_case_options", "change load case options")
-        _apply(sap, p, kind)
+        _apply(sap, p, kind, before)
         after = read_case_options(sap, p.name, kind, sub)
     out = {**plan, "after": after, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
     if p.hinge_unloading and after.get("hinge_unloading") == 0:
@@ -317,7 +333,7 @@ def set_load_case_options(p: CaseOptionsP) -> dict[str, Any]:
     return out
 
 
-def _apply(sap: Any, p: CaseOptionsP, kind: str) -> None:
+def _apply(sap: Any, p: CaseOptionsP, kind: str, before: dict[str, Any] | None = None) -> None:
     lc, n = sap.LoadCases, p.name
     rs = lc.ResponseSpectrum
     if p.eccentricity is not None:
@@ -331,17 +347,20 @@ def _apply(sap: Any, p: CaseOptionsP, kind: str) -> None:
         if p.damping_overrides:
             api_call(f"LoadCases.{iface}.SetDampOverrides", obj.SetDampOverrides, n, len(p.damping_overrides),
                      [m.mode for m in p.damping_overrides], [m.damping for m in p.damping_overrides])
-        else:
+        elif p.damping_interpolated is not None:
             di = p.damping_interpolated
-            assert di
             api_call(f"LoadCases.{iface}.SetDampInterpolated", obj.SetDampInterpolated, n, DAMP_BY[di.by],
                      len(di.points), [x[0] for x in di.points], [x[1] for x in di.points])
     if p.modal_combination_parameters:
         mc = p.modal_combination_parameters
-        cur = _try(sap, "LoadCases.ResponseSpectrum.GetModalComb_1", n)
-        if not cur:
-            raise CSIValidationError(f"The modal combination of '{n}' could not be read.")
-        api_call("LoadCases.ResponseSpectrum.SetModalComb_1", rs.SetModalComb_1, n, int(cur[0]), mc.f1, mc.f2,
+        mc_before = (before or {}).get("modal_combination_parameters")
+        type_code = mc_before["type_code"] if mc_before else None
+        if type_code is None:
+            cur = _try(sap, "LoadCases.ResponseSpectrum.GetModalComb_1", n)
+            if not cur:
+                raise CSIValidationError(f"The modal combination of '{n}' could not be read.")
+            type_code = int(cur[0])
+        api_call("LoadCases.ResponseSpectrum.SetModalComb_1", rs.SetModalComb_1, n, int(type_code), mc.f1, mc.f2,
                  PERIODIC_RIGID[mc.periodic_rigid], mc.td)
     if p.eigen_parameters:
         e = p.eigen_parameters
@@ -416,6 +435,7 @@ def _compare(p: CaseOptionsP, after: dict[str, Any]) -> dict[str, Any]:
     if p.eigen_parameters and "eigen_parameters" in after:
         e, got = p.eigen_parameters, after["eigen_parameters"]
         if not (_close(got["shift_frequency"], e.shift_frequency) and _close(got["cutoff_frequency"],
-                e.cutoff_frequency) and got["automatic_shifting"] == e.automatic_shifting):
+                e.cutoff_frequency) and abs(float(got["tolerance"]) - e.tolerance) <= 1e-6 * e.tolerance
+                and got["automatic_shifting"] == e.automatic_shifting):
             wrong["eigen_parameters"] = got
     return wrong

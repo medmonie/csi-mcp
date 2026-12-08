@@ -1,14 +1,16 @@
-"""CSI MCP server (stdio). Claude launches this process; it drives ETABS, SAP2000 or SAFE through the CSI Open API.
+"""CSI MCP server (stdio). Claude, Codex, ChatGPT or Gemini launches this process; it drives ETABS, SAP2000 or SAFE
+through the CSI Open API.
 
 One server per program (0.7.0, see edition.py): etabs-mcp-server.exe, sap2000-mcp-server.exe, safe-mcp-server.exe,
-each with ONE tool named after its program - `etabs(action, params)` etc. - so the Claude app has a single thing to
-allow, once. Set CSI_MCP_SPLIT=1 to expose two tools instead (`etabs_read`, `etabs_edit`) to allow reading without
-allowing changes to models.
+each with ONE tool named after its program - `etabs(action, params)` etc. - so Claude Desktop has a single thing to
+allow, once. Set CSI_MCP_SPLIT=1 (or pass --chatgpt / --gemini) to expose two tools instead (`etabs_read`,
+`etabs_edit`) to allow reading without allowing changes to models.
 
     server.py --program SAP2000                     run one edition over stdio (development)
+    server.py --program SAP2000 --gemini            split tools with Gemini-compatible schema & concise descriptions
     server.py                                       all three programs in one tool `csi` (development / tests only)
-    server.py [--program X] --configure-clients [cmd]   add the edition to Claude Desktop / Codex (and remove the
-                                                    old combined "csi" entry)
+    server.py [--program X] --configure-clients [cmd]   add the edition to Claude Desktop / Codex / Gemini CLI /
+                                                    Antigravity (and remove the old combined "csi" entry)
     server.py [--program X] --remove-clients        remove it again
 """
 from __future__ import annotations
@@ -29,7 +31,10 @@ from typing import Any
 # Reserve the original pipe before importing SDKs or native COM libraries. This
 # also catches native writes to fd 1 and leaves one stable protocol writer.
 _wire = None
-if __name__ == "__main__" and not {"--configure-clients", "--remove-clients", "--run-chatgpt-tunnel", "-h", "--help"} & set(sys.argv[1:]):
+_NON_STDIO_FLAGS = {"--configure-clients", "--remove-clients", "--run-chatgpt-tunnel", "-h", "--help"}
+if __name__ == "__main__" and not any(
+    a in _NON_STDIO_FLAGS or a.startswith("--configure-clients=") for a in sys.argv[1:]
+):
     _wire = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     if os.name == "nt":
@@ -81,6 +86,7 @@ class Call:
 
 CALLS: dict[Any, Call] = {}       # MCP request id -> its call (event-loop thread only)
 ABANDONED: list[Call] = []        # at most one: a call the client cancelled while CSI was already working on it
+WITHDRAWN: set[Any] = set()       # MCP request ids whose queued future was cancelled by may_cancel
 
 
 def may_cancel(request_id: Any) -> bool:
@@ -90,7 +96,10 @@ def may_cancel(request_id: Any) -> bool:
     then repeats it. An ignored cancellation is remembered, so later calls say what happened (run_action).
     """
     call = CALLS.get(request_id)
-    if call is None or call.future.cancel():
+    if call is None:
+        return True
+    if call.future.cancel():
+        WITHDRAWN.add(request_id)
         return True
     if not call.future.done():
         ABANDONED[:] = [call]
@@ -150,8 +159,9 @@ def _earlier_call() -> tuple[CallToolResult | None, dict[str, Any] | None]:
 class CsiServer(FastMCP):
     """Tools only; refuse unknown top-level arguments instead of silently dropping them."""
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, gemini: bool = False, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        self._gemini = gemini
         handlers = self._mcp_server.request_handlers      # FastMCP also registers empty prompts and resources:
         for request in [r for r in handlers if r not in (PingRequest, ListToolsRequest, CallToolRequest)]:
             del handlers[request]                         # do not advertise capabilities this server does not have
@@ -159,7 +169,26 @@ class CsiServer(FastMCP):
     async def list_tools(self):
         tools = await super().list_tools()
         for tool in tools:
-            tool.inputSchema = {**tool.inputSchema, "additionalProperties": False}
+            if self._gemini:
+                # Gemini function calling does not take `additionalProperties` and `anyOf` with null in every
+                # client (Gemini CLI strips some of it itself): a plain schema instead. Unknown top-level
+                # arguments are still refused in call_tool().
+                tool.inputSchema = {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "description": "Action name to execute (call action='help' to list actions or inspect parameters).",
+                        },
+                        "params": {
+                            "type": "object",
+                            "description": "Action parameters object (optional for actions with no required parameters).",
+                        },
+                    },
+                    "required": ["action"],
+                }
+            else:
+                tool.inputSchema = {**tool.inputSchema, "additionalProperties": False}
         return tools
 
     async def call_tool(self, name, arguments):
@@ -239,9 +268,12 @@ def _log_edit(name: str, params: Any, ok: bool, outcome: Any) -> None:
 
 
 def _error(payload: dict[str, Any]) -> CallToolResult:
-    return CallToolResult(isError=True, structuredContent=payload,
-                          content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False, indent=1,
-                                                                            default=str))])
+    # Normalize through pydantic_core so NaN/Inf become null (valid RFC 8259 JSON) and non-JSON objects become str
+    # in BOTH content and structuredContent (preventing PydanticSerializationError in stdio_transport.output).
+    safe = json.loads(pydantic_core.to_json(payload, fallback=str, inf_nan_mode="null"))
+    return CallToolResult(isError=True, structuredContent=safe,
+                          content=[TextContent(type="text", text=json.dumps(safe, ensure_ascii=False, indent=1,
+                                                                            allow_nan=False))])
 
 
 def _validation_text(action: str, exc: ValidationError) -> dict[str, Any]:
@@ -345,9 +377,11 @@ async def _on_com_thread(ctx: Context | None, action: str, params: dict[str, Any
     try:
         return await asyncio.wrap_future(future)
     except asyncio.CancelledError:
-        if future.cancelled() and ctx is not None:
+        if future.cancelled() and ctx is not None and key in WITHDRAWN:
             # withdrawn by may_cancel before it started: the SDK cancels this request next and answers the client
-            await anyio.sleep_forever()
+            with anyio.move_on_after(5.0):
+                await anyio.sleep_forever()
+            raise
         if not future.done():
             # cancelled by something other than may_cancel (it refuses a call that is running) while CSI works on
             # it: the call cannot be stopped, so the next calls say so instead of running into it
@@ -356,6 +390,7 @@ async def _on_com_thread(ctx: Context | None, action: str, params: dict[str, Any
         raise
     finally:
         CALLS.pop(key, None)
+        WITHDRAWN.discard(key)
 
 
 # --------------------------------------------------------------------------- tools
@@ -374,23 +409,24 @@ def compact(result: Any) -> Any:
     return result
 
 
-def create_server(chatgpt: bool = False) -> FastMCP:
-    mcp = CsiServer(edition.server_name())
+def create_server(chatgpt: bool = False, gemini: bool = False) -> FastMCP:
+    mcp = CsiServer(edition.server_name(), gemini=gemini)
     mcp._mcp_server.version = catalog.SERVER_VERSION
-    split = chatgpt or os.environ.get("CSI_MCP_SPLIT", "").strip().lower() in ("1", "true", "yes")
+    short_desc = chatgpt or gemini
+    split = short_desc or os.environ.get("CSI_MCP_SPLIT", "").strip().lower() in ("1", "true", "yes")
     label = edition.current() or "CSI"
     read_ann = READ_TOOL.model_copy(update={"title": f"{label} (read models and results)"})
     edit_ann = EDIT_TOOL.model_copy(update={"title": label})
     if split:
         read_name, edit_name = edition.tool_names(True)
 
-        @mcp.tool(name=read_name, description=catalog.tool_description("read") if not chatgpt else
+        @mcp.tool(name=read_name, description=catalog.tool_description("read") if not short_desc else
                   f"Read {label} models and analysis results. Call help to list actions and parameter schemas. "
                   f"Table reads can change {label} display settings. Export actions write files.", annotations=read_ann)
         async def tool_read(action: str, ctx: Context, params: dict[str, Any] | None = None) -> Any:
             return compact(await run_action(ctx, action, params, allow_read=True, allow_edit=False))
 
-        @mcp.tool(name=edit_name, description=catalog.tool_description("edit") if not chatgpt else
+        @mcp.tool(name=edit_name, description=catalog.tool_description("edit") if not short_desc else
                   f"Edit the active {label} model, files or application. Use {read_name} help for action parameters. "
                   "Confirm edits, file operations and unlocking with the user. Unlocking deletes solver results.",
                   annotations=edit_ann)
@@ -418,10 +454,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="serve this program only (the packaged exes take it from their name)")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--chatgpt", action="store_true", help="serve split CSI tools over stdio for Secure MCP Tunnel")
+    modes.add_argument("--gemini", action="store_true",
+                       help="serve the read / edit tools with a plain input schema and short descriptions (Gemini CLI, "
+                            "Antigravity)")
     modes.add_argument("--run-chatgpt-tunnel", action="store_true", help="run OpenAI tunnel-client for this edition")
     modes.add_argument("--configure-clients", nargs="?", const="", metavar="COMMAND",
-                        help="add this server to Claude Desktop and Codex (COMMAND default: this server)")
-    modes.add_argument("--remove-clients", action="store_true", help="remove it from Claude Desktop and Codex")
+                       help="add this server to Claude Desktop, Codex, Gemini CLI and Antigravity (COMMAND default: "
+                            "this server)")
+    modes.add_argument("--remove-clients", action="store_true",
+                       help="remove it from Claude Desktop, Codex, Gemini CLI and Antigravity")
     args = parser.parse_args(argv)
     if args.program:
         edition.force(args.program)
@@ -435,7 +476,7 @@ def main(argv: list[str] | None = None) -> int:
         entry = {"command": args.configure_clients} if args.configure_clients else _default_entry()
         return client_config.run(entry)
     try:
-        create_server(args.chatgpt).run(transport="stdio")
+        create_server(chatgpt=args.chatgpt, gemini=args.gemini).run(transport="stdio")
     finally:
         executor.shutdown(bridge.release_all)
         if _wire:

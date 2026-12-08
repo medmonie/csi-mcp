@@ -299,8 +299,11 @@ class FrameSectionP(_DefP):
         missing = [f for f in SHAPE_NEEDS[self.shape] if getattr(self, f) is None]
         if self.shape == "general":
             got = set(self.general_properties or {})
-            if got != set(GENERAL_KEYS):
-                missing.append("general_properties (" + ", ".join(sorted(set(GENERAL_KEYS) - got)) + ")")
+            want = set(GENERAL_KEYS)
+            if want - got:
+                missing.append("general_properties (" + ", ".join(sorted(want - got)) + ")")
+            if got - want:
+                raise ValueError(f"general_properties has unknown keys: {', '.join(sorted(got - want))}")
         if missing:
             raise ValueError(f"{self.shape} needs {', '.join(missing)}")
         return self

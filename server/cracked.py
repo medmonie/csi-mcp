@@ -17,9 +17,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
-from actions import _dry, action, bridge
+from actions import Params, _dry, action, bridge
 from csi_bridge import CSIValidationError
 from db_edit import edit_table, read_table
 from model_read import _try
@@ -171,8 +171,7 @@ def set_cracking_analysis_options(p: CrackOptionsP) -> dict[str, Any]:
 
 # --------------------------------------------------------------------------- load case
 
-class CrackLoad(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+class CrackLoad(Params):
     pattern: str = Field(min_length=1, description="load pattern name")
     factor: float = Field(description="scale factor")
 

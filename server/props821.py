@@ -48,6 +48,11 @@ class AutoSelectP(_DefNoUnitsP):
         return self
 
 
+def _same(got: Any, given: float) -> bool:
+    """A length or factor read back equals the one given (read-backs are rounded to 6 decimals)."""
+    return isinstance(got, (int, float)) and abs(float(got) - float(given)) <= 1e-6 * (1.0 + abs(float(given)))
+
+
 def read_auto_select(sap: Any, kind: str, name: str) -> dict[str, Any] | None:
     coll, _, getter = AUTO_KINDS[kind]
     g = _try(sap, f"{coll}.{getter}", name)
@@ -179,11 +184,18 @@ def set_area_section_design(p: ShellDesignP) -> dict[str, Any]:
     out = _finish(p, plan, back, was_locked, snap)
     wrong: dict[str, Any] = {}
     sd = back["shell_design"] or {}
-    if p.rebar_material and (sd.get("rebar_material") != p.rebar_material or sd.get("layout") != p.layout):
-        wrong["shell_design"] = sd
+    if p.rebar_material:
+        covers_differ = any(getattr(p, k) is not None and not _same(sd.get(k), getattr(p, k))
+                            for k in ("cover_top_1", "cover_top_2", "cover_bottom_1", "cover_bottom_2"))
+        if sd.get("rebar_material") != p.rebar_material or sd.get("layout") != p.layout or covers_differ:
+            wrong["shell_design"] = sd
     ns = back.get("notional_size")
-    if p.notional_size and (not ns or ns["type"].lower() != p.notional_size.type):
-        wrong["notional_size"] = ns
+    if p.notional_size:
+        # the value is compared when the designer gave one (user size; auto with its scale factor)
+        value_given = p.notional_size.type == "user" or "value" in p.notional_size.model_fields_set
+        if not ns or ns["type"].lower() != p.notional_size.type or (
+                p.notional_size.type != "none" and value_given and not _same(ns.get("value"), p.notional_size.value)):
+            wrong["notional_size"] = ns
     if wrong:
         out["not_kept_as_given"] = wrong
     return out

@@ -176,12 +176,13 @@ def design_operations(p: DesignOpP) -> dict[str, Any]:
                                          "Lateral Displacement / Time Period Targets.")
             elif got is None:
                 raise CSIReadBackError(f"{p.operation} could not be read back.")
-            if got is not None and len(got["items"]) != len(p.target_displacements or p.target_periods or []):
+            expected_items = p.target_displacements if p.operation == "target_displacements" else p.target_periods
+            if got is not None and len(got["items"]) != len(expected_items or []):
                 out["not_kept_as_given"] = {p.operation: got}
         elif p.operation == "set_design_section" and p.names and _has_method(obj, "GetDesignSection"):
             back = {n: (str(g[0]) if (g := _try(sap, f"{COLL[p.kind]}.GetDesignSection", n)) else None)
                     for n in p.names[:200]}
             out["design_sections"] = back
-            if p.section and any(v not in (None, p.section) for v in back.values()):
+            if p.section and any(v != p.section for v in back.values()):
                 out["not_kept_as_given"] = {k: v for k, v in back.items() if v != p.section}
     return out

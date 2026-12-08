@@ -23,6 +23,7 @@ tests/results/
 # Machine-specific client configs (written by setup_server.bat / tools/write_client_configs.py)
 claude_config_snippet.json
 codex_config_snippet.toml
+gemini_config_snippet.json
 
 # Reference models built by tests/live_phase0.py (binary, rebuilt on demand)
 tests/reference_models/

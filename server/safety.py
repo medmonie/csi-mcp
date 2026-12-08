@@ -8,8 +8,8 @@ Snapshots go next to the model: <model folder>\\_csi_mcp_snapshots\\<model>_<yyy
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
-import json
 import logging
 import os
 import re
@@ -19,6 +19,10 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+import pydantic_core
+
+from windows_lock import exclusive
 
 log = logging.getLogger("csi_mcp.safety")
 
@@ -191,19 +195,32 @@ def log_change(entry: dict[str, Any]) -> None:
     """Append one JSON line to the change log; never raises (logging must not break an edit)."""
     try:
         line = {"time": dt.datetime.now().isoformat(timespec="seconds"), **entry}
-        text = json.dumps(line, ensure_ascii=False, default=str)
+        text = _log_json(line)
         if len(text) > MAX_LOG_LINE:      # e.g. 20 000 table rows: keep the entry, shorten its two big parts
             for part in ("params", "outcome"):
-                as_text = json.dumps(line.get(part), ensure_ascii=False, default=str)
+                as_text = _log_json(line.get(part))
                 if len(as_text) > MAX_LOG_LINE // 4:
                     line[part] = {"shortened": True, "characters": len(as_text), "start": as_text[:MAX_LOG_LINE // 4]}
-            text = json.dumps(line, ensure_ascii=False, default=str)
+            text = _log_json(line)
         path = output_root() / "change_log.jsonl"
-        _rotate_log(path)
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(text + "\n")
+        # The three editions share this file: one writer at a time, so two of them cannot rotate it together or
+        # mix their lines. The line is still written when the lock cannot be had in 2 s - a log line is never
+        # dropped for it (the plain non-blocking lock would drop it whenever two editions log at the same moment).
+        with contextlib.ExitStack() as held:
+            try:
+                held.enter_context(exclusive("change-log", wait_ms=2000, abandoned_ok=True))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("change log written without its lock: %s", exc)
+            _rotate_log(path)
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(text + "\n")
     except Exception as exc:  # noqa: BLE001
         log.warning("change log not written: %s", exc)
+
+
+def _log_json(value: Any) -> str:
+    """One JSON text: other objects as str, NaN / inf as null (a line with a bare NaN is not valid JSON)."""
+    return pydantic_core.to_json(value, fallback=str, inf_nan_mode="null").decode()
 
 
 def snapshot_file(model_path: str, label: str = "") -> dict[str, Any]:

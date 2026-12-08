@@ -8,7 +8,8 @@ Per program, a new model (kN, m, C; SAP2000 blank, ETABS / SAFE grid only with o
   - set_material_damping on STL (modal 0.02, viscous 0.1 / 0.002) read back;
   - assign_coupled_springs at the base of C1 (diagonal 1e5 ... with a coupling term U1R2 = 5e3) read back;
   - SAP2000: end skew 10 / 20 deg, load transfer false, a shell with corner thicknesses 0.2 / 0.25 / 0.3 / 0.25 and
-    offsets, a cable with distributed and gravity loads, disconnect / connect a shared point, select_objects
+    offsets, a cable with distributed (gravity and local 2), gravity, target force (50 kN at 0.5) and deformation
+    (-0.01 m) loads read back, disconnect / connect a shared point, select_objects
     previous / supported_points / parallel_to_axis;
   - ETABS / SAFE: column splice overwrite on C1 (height 1.0), select_objects previous.
 8.26  describe_code_spectrum lists codes; SAP2000: define_code_spectrum UBC97 (Ca 0.36, Cv 0.54): plateau 2.5 Ca =
@@ -121,6 +122,29 @@ def run(sw):
                                                          "load_type": "gravity", "gravity_multipliers": [0, 0, -1]},
                  limit=500)
         check("SAP2000 cable gravity load", ok(r), payload(r))
+        # 8 Dec 2026 (Gemini audit): target force and deformation take plain numbers (ref double in the type
+        # library; lists were sent before and this was never run live); local directions take CSys "Local"
+        r = show("cable local 2", "assign_cable_loads", {**S, "units": U, "cables": [cn], "load_pattern": "P1",
+                                                         "load_type": "distributed", "direction": "local_2",
+                                                         "value": 0.5, "replace": False}, limit=500)
+        check("SAP2000 cable distributed load, local 2", ok(r), payload(r))
+        r = show("cable target force", "assign_cable_loads", {**S, "units": U, "cables": [cn],
+                                                              "load_pattern": "P1", "load_type": "target_force",
+                                                              "target_force": 50.0, "target_location": 0.5},
+                 limit=500)
+        check("SAP2000 cable target force", ok(r), payload(r))
+        g = show("target force back", "call_api_read", {**S, "units": U, "path": "CableObj",
+                                                        "method": "GetLoadTargetForce", "args": [cn]}, limit=900)
+        print("CABLE TARGET FORCE READ BACK (expected P 50, relative distance 0.5)", payload(g), flush=True)
+        check("SAP2000 cable target force read back: 50 at 0.5", ok(g) and "50" in str(g) and "0.5" in str(g),
+              payload(g))
+        r = show("cable deformation", "assign_cable_loads", {**S, "units": U, "cables": [cn], "load_pattern": "P1",
+                                                             "load_type": "deformation", "deformation": -0.01},
+                 limit=500)
+        check("SAP2000 cable deformation load", ok(r), payload(r))
+        g = show("deformation back", "call_api_read", {**S, "units": U, "path": "CableObj",
+                                                       "method": "GetLoadDeformation", "args": [cn]}, limit=900)
+        check("SAP2000 cable deformation read back: -0.01", ok(g) and "-0.01" in str(g), payload(g))
         top = cr[0]["points"][1] if cr else None
         r = show("disconnect", "connect_points", {**S, "operation": "disconnect", "points": [top]}, limit=600)
         check("SAP2000 disconnect adds a point", ok(r) and r["points_in_model_after"] > r["points_in_model_before"],

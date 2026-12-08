@@ -17,7 +17,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import ALLOW_UNLOCK, DRY_RUN, SOFTWARE, Params, _dry, action, bridge
-from csi_bridge import CSIError, CSIValidationError, COMError, Software, api_call, as_list
+from csi_bridge import CSIApiError, CSIError, CSIValidationError, COMError, Software, api_call, as_list
 
 SOLVER = {"standard": 0, "advanced": 1, "multithreaded": 2}
 PROCESS = {"auto": 0, "gui": 1, "separate": 2}
@@ -75,12 +75,12 @@ def set_solver_options(p: SolverP) -> dict[str, Any]:
             raise CSIValidationError(f"No load case '{p.stiffness_case}'.", hint=f"Cases: {cases[:30]}")
     want = {k: getattr(p, k) for k in before if getattr(p, k) is not None}
     new = {**before, **want}
-    plan = {"before": before, "change": want}
-    if p.dry_run:
-        return _dry(plan)
     for k, table in (("solver", SOLVER), ("process", PROCESS)):
         if new[k] not in table:
             raise CSIValidationError(f"The model's {k} code {new[k]} is unknown; give {k} as well.")
+    plan = {"before": before, "change": want}
+    if p.dry_run:
+        return _dry(plan)
     api_call("Analyze.SetSolverOption_3", sap.Analyze.SetSolverOption_3, SOLVER[new["solver"]],
              PROCESS[new["process"]], int(new["parallel_runs"]), int(new["response_file_size_mb"]),
              int(new["analysis_threads"]), str(new["stiffness_case"]))
@@ -111,7 +111,9 @@ def delete_results(p: DeleteResultsP) -> dict[str, Any]:
         unknown = [c for c in p.cases if c not in status]
         if unknown:
             raise CSIValidationError(f"Unknown load cases: {unknown}.", hint=f"Cases: {list(status)[:30]}")
-    locked = bool(bridge.is_locked(sap))
+    locked = bridge.is_locked(sap)
+    if locked is None:
+        raise CSIApiError("GetModelIsLocked", detail="cannot verify the lock state before deleting results")
     plan = {"cases": p.cases or "all", "status_before": {c: status[c] for c in (p.cases or status)},
             "model_locked": locked}
     if p.dry_run:

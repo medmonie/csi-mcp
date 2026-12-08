@@ -14,9 +14,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import Field, model_validator
 
-from actions import _dry, action, bridge
+from actions import Params, _dry, action, bridge
 from csi_bridge import CSIValidationError, api_call, as_list, describe_units
 from modelling import _start_edit
 from objects import _EditP
@@ -25,8 +25,7 @@ GD_TYPE = {"translational": 1, "rotational": 2}
 GD_NAME = {v: k for k, v in GD_TYPE.items()}
 
 
-class GDPoint(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+class GDPoint(Params):
     point: str = Field(min_length=1, max_length=80)
     factors: list[float] = Field(min_length=6, max_length=6, description="scale factors on U1, U2, U3, R1, R2, R3")
 

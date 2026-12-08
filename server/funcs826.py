@@ -10,6 +10,7 @@ Codes for other programs' spectra (ETABS / SAFE tables) are not here: the API ha
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Literal
 
 from pydantic import Field, model_validator
@@ -96,11 +97,19 @@ class CodeSpectrumP(_EditP):
 def _cast(kind: str, v: Any, name: str) -> Any:
     try:
         if kind == "float":
-            return float(v)
-        if kind == "int":
-            if isinstance(v, bool) or float(v) != int(float(v)):
+            if isinstance(v, bool):
                 raise ValueError
-            return int(float(v))
+            val = float(v)
+            if not math.isfinite(val):
+                raise ValueError
+            return val
+        if kind == "int":
+            if isinstance(v, bool):
+                raise ValueError
+            val = float(v)
+            if not math.isfinite(val) or val != int(val):
+                raise ValueError
+            return int(val)
         if kind == "bool":
             if not isinstance(v, bool):
                 raise ValueError
@@ -128,21 +137,27 @@ def define_code_spectrum(p: CodeSpectrumP) -> dict[str, Any]:
     c = resolve_code(list(codes), p.code)
     spec = codes[c]
     given = {norm(k): (k, v) for k, v in p.parameters.items()}
-    args, missing = [], []
+    args, missing, skipped_opt = [], [], None
     for pname, kind, flags in spec["params"]:
         hit = given.pop(norm(pname), None)
         if hit is None:
             if flags & 16:              # optional in the library: the program's default
-                break
+                if skipped_opt is None:
+                    skipped_opt = pname
+                continue
             missing.append(pname)
             continue
+        if skipped_opt is not None:
+            raise CSIValidationError(
+                f"{c}: parameter '{pname}' cannot be set when earlier optional parameter '{skipped_opt}' is omitted.",
+                hint="Give all earlier optional parameters in order, or omit the later ones.")
         args.append(_cast(kind, hit[1], pname))
     if missing:
         raise CSIValidationError(f"{c} needs {missing} (from the designer).", hint="describe_code_spectrum lists them.")
     if given:
         raise CSIValidationError(f"Not parameters of {c}: {[k for k, _ in given.values()]}.",
                                  hint=f"Parameters: {[n for n, _, _ in spec['params']]}")
-    names = bridge.try_name_list(sap, ["Func"])[0] or []
+    names = bridge.name_list(sap, "Func")
     there = p.name in names
     if there and not p.replace:
         raise CSIValidationError(f"Function '{p.name}' already exists.", hint="replace: true to change it.")
@@ -224,6 +239,8 @@ class SpecialFuncP(_EditNoUnitsP):
         miss = [k for k in need if getattr(self, k) is None]
         if miss:
             raise ValueError(f"{self.shape} needs {', '.join(miss)}")
+        if self.points is not None and any(len(pt) != 2 for pt in self.points):
+            raise ValueError("points: each item must be [time, value]")
         return self
 
 
@@ -235,7 +252,7 @@ def define_special_function(p: SpecialFuncP) -> dict[str, Any]:
     from safety import check_input_file
     from pathlib import Path
     sap = bridge.sap_model(p.software)
-    names = bridge.try_name_list(sap, ["Func"])[0] or []
+    names = bridge.name_list(sap, "Func")
     there = p.name in names
     if there and not p.replace:
         raise CSIValidationError(f"Function '{p.name}' already exists.", hint="replace: true to change it.")

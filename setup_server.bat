@@ -1,6 +1,7 @@
 @echo off
 rem One-time setup of the MCP server: creates server\.venv, installs the packages and writes the blocks to add to
-rem Claude's / Codex's configuration (claude_config_snippet.json, codex_config_snippet.toml). Log: setup_result.txt
+rem Claude's / Codex's / Gemini's configuration (claude_config_snippet.json, codex_config_snippet.toml,
+rem gemini_config_snippet.json). Log: setup_result.txt
 rem Needs 64-bit Python 3.10+ and internet. Run it again after pulling a new version.
 setlocal
 cd /d "%~dp0"
@@ -56,6 +57,8 @@ echo (Claude desktop: Settings ^> Developer ^> Edit Config), then restart Claude
 echo Or let one be added for you:  server\.venv\Scripts\python server\server.py --program ETABS --configure-clients
 echo The packaged servers (dist\EtabsMcp etc., build_package.bat) are the normal way to install.
 echo For local Codex, merge codex_config_snippet.toml into your Codex config.toml.
+echo For Gemini CLI, merge gemini_config_snippet.json into %%USERPROFILE%%\.gemini\settings.json
+echo (Antigravity: %%USERPROFILE%%\.gemini\config\mcp_config.json, with "timeoutSeconds": 1800 in place of "timeout").
 echo.
 type "%SNIP%"
 if /i not "%~1"=="/nopause" timeout /t 20

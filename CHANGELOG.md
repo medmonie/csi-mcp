@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.35.0 - 2026-12-08
+
+Gemini audit of 0.34.1 (8 Dec 2026, copy folder "CSI MCP - Gemini") merged, and Gemini support added. Record with
+what was taken, changed and left out: docs/AUDIT_CHANGE_RECORD_2026-12-08.md. Offline 211 passed + 1 skipped
+(tests/test_audit_gemini.py is new). Not yet run against a Gemini client.
+
+- Gemini support (Gemini CLI and Antigravity), like Claude Desktop and Codex:
+  - `--gemini` serves the read / edit pair (`etabs_read` / `etabs_edit` ...) with short descriptions and a plain
+    input schema (`action` text, `params` object; no `anyOf`, no `additionalProperties`). Unknown top-level
+    arguments are still refused when the tool is called.
+  - install.bat / `--configure-clients` / uninstall.bat handle Gemini CLI (`~/.gemini/settings.json`, or under
+    `GEMINI_CLI_HOME`; when the file exists or `gemini` is on PATH) and Antigravity
+    (`~/.gemini/config/mcp_config.json` when that folder exists, and the IDE's earlier
+    `~/.gemini/antigravity/mcp_config.json` when that file exists). Each file is backed up and merged; the old
+    `csi` entry is removed.
+  - Call timeout written with the entry: 1800 s, the server's own limit for analysis, design and reports
+    (`"timeout": 1800000` for Gemini CLI, whose default is 600 000 ms; `"timeoutSeconds": 1800` for Antigravity,
+    whose default is 180 s). A value already set by the user is kept.
+  - setup_server.bat writes gemini_config_snippet.json; install.bat writes one next to the installed exe.
+- Fixed (SAP2000 cables): assign_cable_loads sent lists to CableObj.SetLoadTargetForce and SetLoadDeformation,
+  whose values are plain numbers in the type library (never run live); local_1 / local_2 / local_3 distributed
+  loads were sent with CSys "Global" and now go with "Local". tests/live_825.py covers them from the next run.
+- Server and transport:
+  - A tool error whose details hold NaN / infinity or a non-JSON object is answered as valid JSON (null / text)
+    instead of failing while the reply is written; a reply that cannot be written is answered -32603 and the
+    server keeps running; an oversized error reply is replaced by a short one.
+  - JSON-RPC batches (2025-03-26): an id used twice in one batch is refused; notifications no longer hold part of
+    the batch's reply budget.
+  - `--configure-clients=<command>` (with "=") prints to the console like the spaced form.
+  - A queued call cancelled by something other than the client no longer leaves its request waiting for ever.
+  - change_log.jsonl: NaN / infinity written as null; the three editions write it one at a time (a 2 s wait; the
+    line is written anyway if the lock cannot be had).
+  - JSON exports (get_object_assignments, export_model_snapshot): NaN / infinity written as null.
+- Checks before a model is unlocked:
+  - delete_loads: strain_components checked (frame names, area 1 - 9; an empty list is refused);
+  - define_special_function: each point is [time, value];
+  - set_load_case_options: min <= max for substeps and iterations; the modal combination must be readable before
+    the edit starts;
+  - define_code_spectrum / define_special_function / define_section_cut: a name list that cannot be read stops the
+    action (it was taken as "no such name yet");
+  - delete_results: a lock state that cannot be read stops the action (it was taken as "not locked");
+  - define_code_spectrum: true / false, NaN and infinity are refused as numbers; a later optional parameter given
+    after an omitted earlier one is refused with a clear message;
+  - set_solver_options: an unknown solver / process code in the model is also reported by dry_run;
+  - cracked-analysis loads and generalized-displacement points refuse NaN / infinity;
+  - define_frame_section general: unknown keys in general_properties are named.
+- Read-backs:
+  - set_area_section_design: the covers given, and the notional size value when given, are compared with what the
+    program kept (NotKeptAsGiven);
+  - set_load_case_options: the eigen tolerance is compared;
+  - assign_coupled_springs / assign_area_overwrites: a shorter array read back is a difference;
+  - design_operations: set_design_section that cannot be read back is reported; the target list compared is the
+    operation's own;
+  - get_detailing_results: a name given twice is read once.
+- Not taken from the audit: refusing 'Median' as the start section of a wall auto-select list (it is the default of
+  SetWallAutoSelectList in the ETABS and SAFE type libraries; the read-back already reports what the program
+  kept); `"env": {"CSI_MCP_SPLIT": "1"}` in the Gemini entry (`--gemini` already gives the two tools); the
+  non-blocking lock around the change log (it would drop a log line whenever two editions logged together).
+
 ## 0.34.1 - 2026-12-07
 
 - install.bat / uninstall.bat find Claude Desktop's settings in %LOCALAPPDATA%\Claude-Data\anthropicpbc.claude_<id>

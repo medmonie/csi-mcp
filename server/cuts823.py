@@ -98,7 +98,7 @@ def read_cut(sap: Any, name: str) -> dict[str, Any] | None:
 def define_section_cut(p: SectionCutP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     with bridge.units_scope(sap, p.units):
-        existing = bridge.try_name_list(sap, ["SectCut"])[0] or []
+        existing = bridge.name_list(sap, "SectCut")
         there = p.name in existing
         if p.operation == "delete":
             if not there:
@@ -108,13 +108,13 @@ def define_section_cut(p: SectionCutP) -> dict[str, Any]:
                 return _dry(plan, model_locked=bridge.is_locked(sap))
             snap, was_locked = _start_edit(p, sap, "before_section_cut", "delete a section cut")
             api_call("SectCut.Delete", sap.SectCut.Delete, p.name)
-            gone = p.name not in (bridge.try_name_list(sap, ["SectCut"])[0] or [])
+            gone = p.name not in bridge.name_list(sap, "SectCut")
             if not gone:
                 raise CSIReadBackError(f"Section cut '{p.name}' is still in the model after Delete.")
             return {**plan, "deleted": True, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
         if there and not p.replace:
             raise CSIValidationError(f"Section cut '{p.name}' already exists.", hint="replace: true to change it.")
-        groups = bridge.try_name_list(sap, ["GroupDef"])[0] or []
+        groups = bridge.name_list(sap, "GroupDef")
         if p.group not in groups:
             raise CSIValidationError(f"Group '{p.group}' is not defined.", hint="set_group makes one.")
         plan = {"section_cut": p.name, "group": p.group, "cut_type": p.cut_type, "quad": p.quad,

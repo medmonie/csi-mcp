@@ -1,8 +1,9 @@
 @echo off
 rem CSI MCP installer for ONE program (this package: the *-mcp-server.exe next to this file - etabs, sap2000 or
-rem safe). Installs the server (a single exe, no Python needed) and adds it to Claude Desktop and Codex. The program
-rem itself needs nothing installed: the server talks to its Open API directly. Installing removes the old combined
-rem "csi" server (0.6.0 and earlier), which the three program servers replace.
+rem safe). Installs the server (a single exe, no Python needed) and adds it to Claude Desktop, Codex, Gemini CLI and
+rem Antigravity (the ones found). The program itself needs nothing installed: the server talks to its Open API
+rem directly. Installing removes the old combined "csi" server (0.6.0 and earlier), which the three program servers
+rem replace.
 setlocal
 cd /d "%~dp0"
 set "LOG=%~dp0install_result.txt"
@@ -46,6 +47,7 @@ copy /y "%EXE_NAME%" "%SRV%\" >> "%LOG%" 2>&1 || (
 set "EXE=%SRV%\%EXE_NAME%"
 echo SERVER %EXE% >> "%LOG%"
 > "%SRV%\claude_desktop_config_snippet.json" echo { "mcpServers": { "%NAME%": { "command": "%EXE:\=\\%" } } }
+> "%SRV%\gemini_config_snippet.json" echo { "mcpServers": { "%NAME%": { "command": "%EXE:\=\\%", "args": ["--gemini"], "timeout": 1800000 } } }
 rem The combined server of 0.6.0 and earlier is replaced: remove its exe (its client entry is removed below).
 if exist "%LOCALAPPDATA%\CsiMcp\csi-mcp-server.exe" del /q "%LOCALAPPDATA%\CsiMcp\csi-mcp-server.exe" "%LOCALAPPDATA%\CsiMcp\claude_desktop_config_snippet.json" >> "%LOG%" 2>&1
 
@@ -65,12 +67,15 @@ echo Installed:  %EXE%
 if not "%CRC%"=="0" echo Some client settings could not be changed (see the lines above).
 if not "%CRC%"=="0" echo Add the %NAME% entry by hand: %SRV%\claude_desktop_config_snippet.json
 if not "%CRC%"=="0" echo   Claude Desktop - Settings - Developer - Edit Config, inside "mcpServers".
+if not "%CRC%"=="0" echo   Gemini CLI - %%USERPROFILE%%\.gemini\settings.json: %SRV%\gemini_config_snippet.json
+if not "%CRC%"=="0" echo   Antigravity - %%USERPROFILE%%\.gemini\config\mcp_config.json: the same entry with "timeoutSeconds": 1800
+if not "%CRC%"=="0" echo   in place of "timeout".
 if not "%CRC%"=="0" echo.
 if not "%CRC%"=="0" pause
 if not "%CRC%"=="0" exit /b 2
 echo Next:
-echo   1. Start Claude Desktop again: it shows the "%NAME%" server.
-echo   2. Open the program with a model and ask Claude for the model status.
+echo   1. Start Claude Desktop (or Codex / Gemini CLI / Antigravity) again: it shows the "%NAME%" server.
+echo   2. Open the program with a model and ask for the model status.
 echo.
 echo This window closes in 10 seconds (press any key to close it now).
 timeout /t 10 >nul

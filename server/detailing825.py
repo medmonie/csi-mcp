@@ -158,9 +158,9 @@ def get_detailing_results(p: DetailReadP) -> dict[str, Any]:
         return out
     with bridge.units_scope(sap, p.units):
         if p.kind == "frames":
-            frames = p.names or _names(sap, "FrameObj")[:2000]
+            frames = list(dict.fromkeys(p.names)) if p.names else _names(sap, "FrameObj")[:2000]
             if p.names:
-                miss = sorted(set(p.names) - set(_names(sap, "FrameObj")))
+                miss = sorted(set(frames) - set(_names(sap, "FrameObj")))
                 if miss:
                     raise CSIValidationError(f"Not frames in the model: {miss[:20]}.")
             beams_l, beams_t, cols_l, cols_t = [], [], [], []
@@ -188,7 +188,7 @@ def get_detailing_results(p: DetailReadP) -> dict[str, Any]:
         else:
             s = _try(sap, "Detailing.GetDetailedSlabs")
             slabs = [str(x) for x in as_list(s[1])] if s else []
-            pick = p.names or slabs
+            pick = list(dict.fromkeys(p.names)) if p.names else slabs
             miss = sorted(set(pick) - set(slabs))
             if miss:
                 raise CSIValidationError(f"Not detailed slabs: {miss[:20]}.", hint=f"Detailed: {slabs[:30]}")

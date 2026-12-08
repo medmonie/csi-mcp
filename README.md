@@ -1,6 +1,6 @@
-# CSI MCP for Claude, ChatGPT and Codex
+# CSI MCP for Claude, ChatGPT, Codex and Gemini
 
-A Model Context Protocol (MCP) server that lets Claude, ChatGPT and Codex work with **CSI ETABS,
+A Model Context Protocol (MCP) server that lets Claude, ChatGPT, Codex and Gemini work with **CSI ETABS,
 SAP2000 and SAFE** on this Windows PC through the CSI Open API (COM). It reads models and results, creates frames,
 assigns loads, runs the analysis and summarises results, without a plug-in inside the programs.
 
@@ -16,7 +16,7 @@ program**, each with one tool named after it: **`etabs(action, params)`, `sap200
 | ETABS | 23.2.0 | OK | OK |
 | SAFE | 23.3.2 | OK | OK |
 
-Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.34.1
+Windows 11, Python 3.15.1 64-bit, `mcp` 1.30.0, comtypes 1.5.0, pandas 3.1.1, reportlab 5.1.2. Version 0.35.0
 (roadmap Phases 0-2 with V1 verification: 238 / 238 values match CSI's published results: foundation, full model read, results depth; report stages R1-R3; Phase 3 first batch:
 area mesh, joint patterns, area loads; 0.7.0: one server per program; 0.8.0: definitions - materials, sections,
 springs, patterns, cases, combinations, mass source; 0.9.0: objects - points, frames, areas, their assignments,
@@ -47,24 +47,25 @@ batch and the V5 regression runner, follow-ups (ETABS grounded links refused wit
 ## Install
 
 **Packages (no Python needed):** `EtabsMcp.zip`, `Sap2000Mcp.zip`, `SafeMcp.zip` - install the ones you use. Quit
-Claude Desktop (tray icon > Quit), unzip, double-click `install.bat`, start Claude again. Each adds its own server
-(`etabs`, `sap2000`, `safe`) to Claude Desktop and Codex and removes the old combined `csi` entry of 0.6.0 and
-earlier. See `package/INSTALL.txt`.
+Claude Desktop (tray icon > Quit), unzip, double-click `install.bat`, start your client again. Each adds its own
+server (`etabs`, `sap2000`, `safe`) to Claude Desktop, Codex, Gemini CLI and Antigravity (the ones found) and removes
+the old combined `csi` entry of 0.6.0 and earlier. See `package/INSTALL.txt`.
 
 **From source:**
 
 1. Double-click `setup_server.bat` (needs 64-bit Python 3.10+). It creates `server\.venv`, installs the packages,
-   pre-generates the comtypes wrappers for the CSI type libraries and writes `claude_config_snippet.json` and
-   `codex_config_snippet.toml`. Log: `setup_result.txt`.
+   pre-generates the comtypes wrappers for the CSI type libraries and writes `claude_config_snippet.json`,
+   `codex_config_snippet.toml` and `gemini_config_snippet.json`. Log: `setup_result.txt`.
 2. Add the entries you need (`etabs`, `sap2000`, `safe`, each `server.py --program <PROGRAM>`) to Claude: Settings >
-   Developer > Edit Config, next to `civil3d` and `revit`, or let the server do it (backs up and merges the file,
-   keeps your other servers, removes an old `csi` entry):
+   Developer > Edit Config, Codex (`~/.codex/config.toml`), or Gemini CLI (`~/.gemini/settings.json`), next to
+   `civil3d` and `revit`, or let the server do it (backs up and merges each file, keeps your other servers, removes
+   an old `csi` entry):
 
    ```
    server\.venv\Scripts\python server\server.py --program ETABS --configure-clients
    ```
 
-3. Quit Claude Desktop completely and start it again. Open ETABS, SAP2000 or SAFE with a model and ask:
+3. Restart your MCP client completely. Open ETABS, SAP2000 or SAFE with a model and ask:
    *"Check the ETABS model status."*
 
 ## The tools
@@ -104,6 +105,43 @@ and permissions. In a chat with the plugin enabled, call `etabs_read` with `{"ac
 The edit tool operates on that same Windows session. Restrict access to people authorized to edit its active model
 and files. A tunnel request has a 120-second deadline. If an edit times out, inspect CSI before repeating it.
 [ChatGPT connection instructions](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) · [Tunnel limits](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+
+### Gemini (Gemini CLI and Antigravity)
+
+`--gemini` serves the read / edit pair (`etabs_read` / `etabs_edit`, `sap2000_read` / `sap2000_edit`, `safe_read` /
+`safe_edit`) over stdio with short descriptions and a plain input schema: `action` (text) and `params` (object),
+without `anyOf` or `additionalProperties`, which Gemini function calling does not take in every client. Unknown
+top-level arguments are still refused when a tool is called. `help` lists the actions and their parameters.
+
+- **Automatic:** `install.bat` and `--configure-clients` add the server to the Gemini clients they find, with
+  `"args": ["--gemini"]` and a call timeout of 1800 s (30 min, the server's own limit for analysis, design and
+  reports; a value you have set is kept):
+  - Gemini CLI: `%USERPROFILE%\.gemini\settings.json` (or `%GEMINI_CLI_HOME%\.gemini\settings.json`), when the file
+    exists or `gemini` is on PATH - `"timeout": 1800000` (milliseconds; Gemini CLI's own default is 600 000);
+  - Antigravity: `%USERPROFILE%\.gemini\config\mcp_config.json` (2.0: app, IDE and CLI share it), when that folder
+    exists, and `%USERPROFILE%\.gemini\antigravity\mcp_config.json` (the IDE before 2.0), when that file exists -
+    `"timeoutSeconds": 1800` (Antigravity's own default is 180 s per call).
+- **By hand (from source):** merge `gemini_config_snippet.json` (written by `setup_server.bat`) into the settings
+  file, or for a packaged exe in Gemini CLI:
+
+```json
+{
+  "mcpServers": {
+    "etabs": {
+      "command": "C:\\Users\\<you>\\AppData\\Local\\CsiMcp\\etabs\\etabs-mcp-server.exe",
+      "args": ["--gemini"],
+      "timeout": 1800000
+    }
+  }
+}
+```
+
+  For Antigravity, write `"timeoutSeconds": 1800` in place of `"timeout"`.
+- **Check:** in Gemini CLI, `/mcp` lists `etabs` with `etabs_read` and `etabs_edit` (Antigravity: Settings >
+  Customizations > Installed MCP Servers > Refresh); then ask *"Check the ETABS model status."*
+- **Remove:** `uninstall.bat` or `--remove-clients` (other servers and settings are kept).
+- Not yet run against a real Gemini client: the wire protocol, the schema and the settings files are covered by
+  `tests/test_audit_gemini.py`.
 
 Each edition lists only its program's actions, parameters and option values, worded for that program (for example
 `set_area_mesh`, `define_joint_pattern` and `surface_pressure` only in SAP2000; `get_stories`, story drifts and labels

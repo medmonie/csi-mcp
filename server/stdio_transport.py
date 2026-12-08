@@ -57,9 +57,14 @@ class _Batch:
         self.left = size              # members that may still add a reply
         self.used = 2                 # the brackets
         self.waiting: set = set()
+        self.seen_ids: set = set()    # request IDs already accepted in this batch (prevents in-batch ID reuse)
         self.replies: list = []
         self.complete = False
         self.sent = False
+
+    def skip_reply(self) -> None:
+        """A batch member (notification or ignored response) will not produce a reply: release its reserve."""
+        self.left = max(0, self.left - 1)
 
 
 def _invalid_constant(value: str):
@@ -130,6 +135,8 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
         method, rid = msg.get("method"), msg.get("id")
         if "method" not in msg and ("error" in msg or "result" in msg):
             # This tools-only server makes no requests to the client.
+            if batch is not None:
+                batch.skip_reply()
             return
         notification = "id" not in msg
         if not isinstance(method, str) or (not notification and type(rid) not in (int, str)):
@@ -138,6 +145,8 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
         if "result" in msg or "error" in msg:
             if not notification:
                 await error(rid, -32600, "Mixed request and response fields", batch)
+            elif batch is not None:
+                batch.skip_reply()
             return
         if not notification and method not in methods:
             await error(rid, -32601, "Method not found", batch)
@@ -157,8 +166,12 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
         except (ValueError, ValidationError, RecursionError):
             if not notification:
                 await error(rid, -32602, "Invalid request parameters", batch)
+            elif batch is not None:
+                batch.skip_reply()
             return
         if notification:
+            if batch is not None:
+                batch.skip_reply()
             if method == "notifications/initialized" and state == "negotiated":
                 state = "ready"
             elif state != "ready" or method == "notifications/initialized":
@@ -170,7 +183,7 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
             if len(pending) >= 64:
                 await error(rid, -32000, "Too many pending requests", batch)
                 return
-            if rid in pending:
+            if rid in pending or (batch is not None and rid in batch.seen_ids):
                 await error(rid, -32600, "Request ID already in use", batch)
                 return
             if method == "initialize" and state == "new":
@@ -190,6 +203,7 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
                 credits -= 1
             pending.add(rid)
             if batch is not None:
+                batch.seen_ids.add(rid)
                 batch.waiting.add(rid)
                 batch_of[rid] = batch
         await source.send(SessionMessage(envelope))
@@ -246,10 +260,18 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
                         if isinstance(response, types.JSONRPCResponse):
                             protocol_version = response.result.get("protocolVersion")
                         state = "negotiated" if isinstance(response, types.JSONRPCResponse) else "new"
-                data = response.model_dump_json(by_alias=True, exclude_none=True).encode()
-                if len(data) > MAX_RESPONSE and isinstance(response, types.JSONRPCResponse):
+                try:
+                    data = response.model_dump_json(by_alias=True, exclude_none=True).encode()
+                except Exception:  # noqa: BLE001 - never let a serialization failure kill the transport
+                    if isinstance(response, (types.JSONRPCResponse, types.JSONRPCError)):
+                        await error(response.id, -32603,
+                                    "Internal serialization error. Inspect edits before retrying.", batch)
+                    continue
+                if len(data) > MAX_RESPONSE and isinstance(response, (types.JSONRPCResponse, types.JSONRPCError)):
                     await error(response.id, -32603, "Result exceeds delivery limit. Inspect edits before retrying.",
                                 batch)
+                elif len(data) > MAX_RESPONSE:
+                    continue
                 else:
                     await deliver(batch, data)
 

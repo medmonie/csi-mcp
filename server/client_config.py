@@ -13,12 +13,18 @@ Exit code 0 when every client found was handled.
 Claude Desktop: %APPDATA%\\Claude\\claude_desktop_config.json, for the Microsoft Store (MSIX) app also
 %LOCALAPPDATA%\\Packages\\Claude_*\\LocalCache\\Roaming\\Claude\\claude_desktop_config.json, and for Claude Desktop 6.x
 %LOCALAPPDATA%\\Claude-Data\\<claude_* or anthropicpbc.claude_*>\\claude_desktop_config.json (the one 6.x reads; it holds other settings too, which
-are kept). Codex: ~/.codex/config.toml.
+are kept).
+Codex: ~/.codex/config.toml (or $CODEX_HOME/config.toml).
+Gemini CLI: ~/.gemini/settings.json (or $GEMINI_CLI_HOME/.gemini/settings.json), when the file exists or `gemini` is
+on PATH. Antigravity: ~/.gemini/config/mcp_config.json (2.0: app, IDE and CLI share it), when that folder exists, and
+~/.gemini/antigravity/mcp_config.json (the IDE before 2.0), when that file exists. Both get the server with --gemini
+(server.py) and a call timeout long enough for an analysis.
 """
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import uuid
 from pathlib import Path
 from typing import Any
@@ -29,6 +35,12 @@ from safety import staged_file
 from windows_lock import exclusive
 
 LEGACY = "csi"     # the combined server of 0.6.0 and earlier
+# Seconds a Gemini client waits for one tool call. Their own defaults are 600 s (Gemini CLI, "timeout" in ms) and
+# 180 s (Antigravity, "timeoutSeconds"); an analysis, design run or report can take longer, and a call the client
+# gives up on still runs to its end in the program. 1800 s is the server's own limit for such calls
+# (CSI_MCP_BUSY_AFTER_LONG in server.py). A value the user has set is kept.
+GEMINI_CALL_SECONDS = 1800
+GEMINI_TIMEOUT = {"cli": {"timeout": GEMINI_CALL_SECONDS * 1000}, "antigravity": {"timeoutSeconds": GEMINI_CALL_SECONDS}}
 
 
 def name() -> str:
@@ -82,7 +94,9 @@ def _backup(path: Path) -> None:
         pass                # tidying up must never stop an install
 
 
-def _claude(path: Path, entry: dict[str, Any] | None) -> str:
+def _claude(path: Path, entry: dict[str, Any] | None, defaults: dict[str, Any] | None = None) -> str:
+    """Merge (or with entry None remove) this server in a JSON settings file with an "mcpServers" object.
+    defaults: keys written only when the existing entry does not have them (a value the user set is kept)."""
     text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
     try:
         config = json.loads(text) if text.strip() else {}
@@ -104,7 +118,7 @@ def _claude(path: Path, entry: dict[str, Any] | None) -> str:
         previous = servers.get(key, {})
         if not isinstance(previous, dict):
             raise RuntimeError("Existing MCP entry is not an object")
-        updated = {**previous, **entry}
+        updated = {**(defaults or {}), **previous, **entry}
         if "args" not in entry:
             updated.pop("args", None)
         if updated == previous and not legacy:
@@ -162,6 +176,31 @@ def _codex(path: Path, entry: dict[str, Any] | None) -> str:
     return "removed" if entry is None else "configured"
 
 
+def gemini_entry(entry: dict[str, Any], client: str | None = None) -> dict[str, Any]:
+    """The entry for a Gemini client: the same server started with --gemini (read / edit tools, plain input schema).
+    client "cli" or "antigravity" adds that client's call timeout (for the snippets; run() merges it as a default)."""
+    args = list(entry.get("args") or [])
+    if "--gemini" not in args:
+        args.append("--gemini")
+    return {"command": entry["command"], "args": args, **(GEMINI_TIMEOUT[client] if client else {})}
+
+
+def gemini_files() -> list[tuple[str, Path, str]]:
+    """(label, settings file, "cli" or "antigravity") for the Gemini clients found for this user."""
+    user = _env("USERPROFILE") or Path.home()
+    out: list[tuple[str, Path, str]] = []
+    settings = (_env("GEMINI_CLI_HOME") or user) / ".gemini" / "settings.json"
+    if settings.exists() or shutil.which("gemini"):
+        out.append(("Gemini CLI", settings, "cli"))
+    shared = user / ".gemini" / "config"
+    if shared.is_dir():
+        out.append(("Antigravity", shared / "mcp_config.json", "antigravity"))
+    earlier = user / ".gemini" / "antigravity" / "mcp_config.json"
+    if earlier.exists():
+        out.append(("Antigravity (earlier location)", earlier, "antigravity"))
+    return out
+
+
 def run(entry: dict[str, Any] | None) -> int:
     """entry: {"command": ..., "args"?: [...]} to add, or None to remove. Prints one line per client."""
     failed = 0
@@ -183,7 +222,20 @@ def run(entry: dict[str, Any] | None) -> int:
         except Exception as exc:  # noqa: BLE001
             failed += 1
             print(f"Codex: FAILED: {codex}: {exc}")
+    for label, path, client in gemini_files():
+        try:
+            with exclusive("client-config"):
+                done = _claude(path, gemini_entry(entry) if entry else None, GEMINI_TIMEOUT[client])
+                print(f"{label}: {done}: {path}")
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            print(f"{label}: FAILED: {path}: {exc}")
     if failed:
+        sample = entry or {"command": "<path of the installed server exe>"}
         print("Add the entry by hand: Claude Desktop > Settings > Developer > Edit Config, inside \"mcpServers\": "
-              + json.dumps({name(): entry or {"command": "<path of the installed server exe>"}}))
+              + json.dumps({name(): sample}))
+        print("Gemini CLI (~/.gemini/settings.json), inside \"mcpServers\": "
+              + json.dumps({name(): gemini_entry(sample, "cli")}))
+        print("Antigravity (~/.gemini/config/mcp_config.json), inside \"mcpServers\": "
+              + json.dumps({name(): gemini_entry(sample, "antigravity")}))
     return 1 if failed else 0

@@ -11,11 +11,11 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import json
 import math
 from pathlib import Path
 from typing import Any, Literal
 
+import pydantic_core
 from pydantic import Field
 
 import safety
@@ -680,7 +680,8 @@ def get_object_assignments(p: AssignP) -> dict[str, Any]:
         path = safety.output_target(None, ".json", False, "exports", f"{p.software}_{p.object_type}_assignments_auto")
         safety.prune_exports(path.parent)
         with safety.staged_file(path) as tmp:
-            tmp.write_text(json.dumps(rows, indent=1, default=str), encoding="utf-8")
+            tmp.write_text(pydantic_core.to_json(rows, indent=1, fallback=str, inf_nan_mode="null").decode(),
+                           encoding="utf-8")
     with_any = [r for r in rows if len(r) > (2 if p.object_type != "points" else 1)]
     return {"software": p.software, "object_type": p.object_type, "units": describe_units(p.units),
             "objects_read": len(rows), "objects_with_assignments": len(with_any),
@@ -1063,7 +1064,8 @@ def export_model_snapshot(p: SnapshotJsonP) -> dict[str, Any]:
     doc = {"software": p.software, "model_file": model or None, "units": describe_units(p.units),
            "created": dt.datetime.now().isoformat(timespec="seconds"), **snap}
     with safety.staged_file(path, p.overwrite) as tmp:
-        tmp.write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
+        tmp.write_text(pydantic_core.to_json(doc, indent=1, fallback=str, inf_nan_mode="null").decode(),
+                       encoding="utf-8")
     counts = {k: len(v) for k, v in snap.items() if isinstance(v, list)}
     if "assignments" in snap:
         counts["assignments"] = {k: len(v) for k, v in snap["assignments"].items()}

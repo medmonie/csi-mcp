@@ -70,7 +70,7 @@ class DeleteLoadsP(_EditNoUnitsP):
     load_pattern: str = Field(description="the load pattern whose loads are removed")
     names: list[str] | None = Field(default=None, max_length=MAX, description="object names")
     group: str | None = Field(default=None, description="or a group")
-    strain_components: list[str] | None = Field(default=None, description=(
+    strain_components: list[str] | None = Field(default=None, max_length=16, description=(
         "[[S:frame strain: axial / shear_2 / shear_3 / torsion / curvature_2 / curvature_3; area strain: the "
         "component numbers 1-9 as text (default: all)]]"))
 
@@ -80,6 +80,17 @@ class DeleteLoadsP(_EditNoUnitsP):
         if bad:
             raise ValueError(f"{self.object_type} load types: {', '.join(LOAD_DELETERS[self.object_type])}; "
                              f"not {bad}")
+        if self.strain_components is not None:
+            if not self.strain_components:
+                raise ValueError("strain_components: give at least one component, or omit for all")
+            if self.object_type == "frame":
+                bad_c = [c for c in self.strain_components if c not in FRAME_STRAIN_DOF]
+                if bad_c:
+                    raise ValueError(f"frame strain_components must be in {', '.join(FRAME_STRAIN_DOF)}; not {bad_c}")
+            elif self.object_type == "area":
+                bad_c = [c for c in self.strain_components if c not in {str(i) for i in range(1, 10)}]
+                if bad_c:
+                    raise ValueError(f"area strain_components must be '1'..'9'; not {bad_c}")
         if not self.names and not self.group:
             raise ValueError("give names or group")
         return self
@@ -239,7 +250,8 @@ def assign_coupled_springs(p: CoupledP) -> dict[str, Any]:
             g = _try(sap, "PointObj.GetSpringCoupled", n, [0.0] * 21) or _try(sap, "PointObj.GetSpringCoupled", n)
             back[n] = [_r(v) for v in as_list(g[0])] if g else None
     out = {**plan, "read_back_21": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
-    wrong = {n: v for n, v in back.items() if not v or any(abs(a - b) > 1e-6 * (1 + abs(b)) for a, b in zip(v, k))}
+    wrong = {n: v for n, v in back.items()
+             if not v or len(v) != len(k) or any(abs(a - b) > 1e-6 * (1 + abs(b)) for a, b in zip(v, k))}
     if wrong:
         out["not_kept_as_given"] = wrong
     return out
@@ -407,11 +419,11 @@ def assign_area_overwrites(p: AreaOverP) -> dict[str, Any]:
     out = {**plan, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
     wrong = {}
     for n, rec in back.items():
-        if p.thickness and (not rec["thickness"] or any(abs(a - b) > 1e-9 for a, b in zip(
-                rec["thickness"]["values"], p.thickness))):
+        if p.thickness and (not rec["thickness"] or len(rec["thickness"]["values"]) != len(p.thickness)
+                            or any(abs(a - b) > 1e-9 for a, b in zip(rec["thickness"]["values"], p.thickness))):
             wrong[n] = rec
-        if p.offsets and (not rec["offsets"] or any(abs(a - b) > 1e-9 for a, b in zip(
-                rec["offsets"]["values"], p.offsets))):
+        if p.offsets and (not rec["offsets"] or len(rec["offsets"]["values"]) != len(p.offsets)
+                          or any(abs(a - b) > 1e-9 for a, b in zip(rec["offsets"]["values"], p.offsets))):
             wrong[n] = rec
     if wrong:
         out["not_kept_as_given"] = wrong
@@ -467,8 +479,10 @@ def assign_cable_loads(p: CableLoadP) -> dict[str, Any]:
     with bridge.units_scope(sap, p.units):
         for n, it in targets:
             if p.load_type == "distributed":
+                code = CABLE_DIR[p.direction]
+                csys = "Local" if code <= 3 else "Global"
                 api_call("CableObj.SetLoadDistributed", co.SetLoadDistributed, n, p.load_pattern, 1,
-                         CABLE_DIR[p.direction], p.value, "Global", p.replace, it)
+                         code, p.value, csys, p.replace, it)
             elif p.load_type == "gravity":
                 gx, gy, gz = p.gravity_multipliers or (0, 0, 0)
                 api_call("CableObj.SetLoadGravity", co.SetLoadGravity, n, p.load_pattern, gx, gy, gz, p.replace,
@@ -480,10 +494,11 @@ def assign_cable_loads(p: CableLoadP) -> dict[str, Any]:
                 api_call("CableObj.SetLoadStrain", co.SetLoadStrain, n, p.load_pattern, p.value, p.replace, "", it)
             elif p.load_type == "target_force":
                 api_call("CableObj.SetLoadTargetForce", co.SetLoadTargetForce, n, p.load_pattern,
-                         [True, p.target_force], [p.target_location], it)
+                         float(p.target_force), float(p.target_location), it)
             else:
-                api_call("CableObj.SetLoadDeformation", co.SetLoadDeformation, n, p.load_pattern, [p.deformation],
+                api_call("CableObj.SetLoadDeformation", co.SetLoadDeformation, n, p.load_pattern, float(p.deformation),
                          it)
+    _refresh_view(sap)
     return {**plan, "objects_loaded": len(targets), "model_was_unlocked": was_locked,
             **({"snapshot": snap} if snap else {})}
 
