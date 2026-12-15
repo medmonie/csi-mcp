@@ -834,7 +834,7 @@ Shell design settings of an area section, from the designer: rebar material, reb
 
 ### `set_load_case_options`
 
-Options of an existing load case that define_load_case leaves at the program's defaults, from the designer: response spectrum eccentricity; modal eigen solver parameters; nonlinear static / staged solution control, hinge unloading and target force. Answers with the options read back.
+Options of an existing load case that define_load_case leaves at the program's defaults, from the designer: response spectrum eccentricity, sign method; modal eigen solver parameters; nonlinear static / staged solution control, hinge unloading and target force. Answers with the options read back.
 
 | parameter | required | default | description |
 |---|---|---|---|
@@ -844,6 +844,8 @@ Options of an existing load case that define_load_case leaves at the program's d
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
 | `eccentricity` |  | `None` | response spectrum: accidental eccentricity ratio (e.g. 0.05) |
+| `sign_method` |  | `None` | response spectrum: sign of the results - unsigned \| dominant_mode \| governing_sign_group \| user_mode (with sign_user_mode); ETABS / SAFE 24 and later (one of: unsigned, dominant_mode, governing_sign_group, user_mode) |
+| `sign_user_mode` |  | `None` | response spectrum, sign_method user_mode: the mode whose sign the results take |
 | `eigen_parameters` |  | `None` | modal eigen: solver parameters Fields: `shift_frequency?` eigenvalue shift frequency (cycles / time); `cutoff_frequency?` cut-off frequency radius (0 = none); `tolerance?` convergence tolerance; `automatic_shifting?` allow automatic frequency shifting |
 | `solution_control` |  | `None` | nonlinear static / staged construction: solution control Fields: `max_total_steps` maximum total steps per stage; `max_null_steps` maximum null (zero) steps; `max_constant_stiffness_iterations` maximum constant-stiffness iterations per step; `max_newton_iterations` maximum Newton-Raphson iterations per step; `convergence_tolerance` iteration convergence tolerance (relative); `event_stepping?` use event-to-event stepping; `event_tolerance?` event lumping tolerance (relative); `max_line_searches?` maximum line searches per iteration; `line_search_tolerance?` line-search acceptance tolerance; `line_search_step_factor?` line-search step factor |
 | `hinge_unloading` |  | `None` | nonlinear static / staged: hinge unloading method (one of: unload_entire_structure, apply_local_redistribution, restart_using_secant) |
@@ -1189,7 +1191,7 @@ A frame (beam / column / brace) between two points with an existing section (Fra
 
 ### `assign_point_or_frame_load`
 
-Point forces / moments on joints, or distributed or concentrated loads on frames, in an existing load pattern; every object's return code is checked and reported.
+Point forces / moments on joints, or distributed or concentrated loads on frames, in an existing load pattern; every object's return code is checked and reported. Point loads can carry the loaded area's size for punching shear (load_size, ETABS / SAFE 24).
 
 | parameter | required | default | description |
 |---|---|---|---|
@@ -1201,6 +1203,7 @@ Point forces / moments on joints, or distributed or concentrated loads on frames
 | `replace` |  | `True` | replace this pattern's existing loads on the objects (false = add) |
 | `frame_load_type` |  | `force` | frame only: force \| moment (one of: force, moment) |
 | `frame_load_shape` |  | `distributed` | frame only: distributed (per length, values as above) \| point (a concentrated force / moment on the frame: values [P, relative distance 0..1]) (one of: distributed, point) |
+| `load_size` |  | `None` | point only: [x, y] size of the loaded area for punching shear (length units), e.g. a column footprint on a slab; ETABS / SAFE 24 and later (PointObj.SetLoadForce_1) |
 | `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
 | `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |

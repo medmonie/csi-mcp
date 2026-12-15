@@ -8,6 +8,9 @@ API routes (type libraries of 26 Nov; letters = programs whose library has the s
   period / frequency (DampType 5 / 6, read back with GetDampType).
 - ResponseSpectrum.SetModalComb_1 (S): the parameters of the modal combination the case already has (GMC f1 / f2,
   periodic + rigid combination, td) - the method itself is define_load_case's.
+- ResponseSpectrum.SetSignMethod (E F, from ETABS 24 / SAFE 24; not in SAP2000 27): sign of the results - codes measured
+  on ETABS 24.0.0 (15 Dec 2026) against its 'Load Case Definitions - Response Spectrum' table: 0 Unsigned, 1 Dominant
+  Mode, 2 Governing Sign Group, 3 User-Specified Mode (with the mode number); 4 is refused.
 - ModalEigen.SetParameters (E S F): shift and cut-off frequency, convergence tolerance, automatic shifting.
 - StaticNonlinear / StaticNonlinearStaged SetSolControlParameters, SetHingeUnloading, SetTargetForceParameters
   (E S F).
@@ -23,7 +26,7 @@ from pydantic import Field, model_validator
 
 from actions import ALLOW_UNLOCK, DRY_RUN, SNAPSHOT, SOFTWARE, UNITS, Params, _dry, action, bridge
 from csi_bridge import CSIValidationError, LOAD_CASE_TYPES, Software, UnitPreset, api_call, \
-    as_list, describe_units
+    as_list, describe_units, has_v24_method
 from model_read import _r, _try
 from modelling import _start_edit
 
@@ -31,6 +34,7 @@ HINGE_UNLOADING = {"unload_entire_structure": 1, "apply_local_redistribution": 2
 DAMP_BY = {"period": 5, "frequency": 6}
 PERIODIC_RIGID = {"srss": 1, "absolute": 2}     # SetModalComb_1 PeriodicRigidCombType
 MOTION = {"transient": 1, "periodic": 2}
+SIGN_METHOD = {"unsigned": 0, "dominant_mode": 1, "governing_sign_group": 2, "user_mode": 3}
 
 
 class DiaphEcc(Params):
@@ -146,6 +150,12 @@ class CaseOptionsP(Params):
     snapshot: bool = SNAPSHOT
     eccentricity: float | None = Field(default=None, ge=0, lt=1, description=(
         "response spectrum: accidental eccentricity ratio (e.g. 0.05)"))
+    sign_method: Literal["unsigned", "dominant_mode", "governing_sign_group", "user_mode"] | None = Field(
+        default=None, description=(
+            "[[EF:response spectrum: sign of the results - unsigned | dominant_mode | governing_sign_group | "
+            "user_mode (with sign_user_mode); ETABS / SAFE 24 and later]]"))
+    sign_user_mode: int | None = Field(default=None, ge=1, description=(
+        "[[EF:response spectrum, sign_method user_mode: the mode whose sign the results take]]"))
     diaphragm_eccentricities: list[DiaphEcc] | None = Field(default=None, max_length=500, description=(
         "[[S:response spectrum: eccentricity (length) per diaphragm, overriding the ratio]]"))
     damping_overrides: list[ModeDamp] | None = Field(default=None, max_length=1000, description=(
@@ -175,6 +185,8 @@ class CaseOptionsP(Params):
         given = [k for k in OPTION_CASES if getattr(self, k) is not None]
         if not given:
             raise ValueError("give at least one option: " + ", ".join(OPTION_CASES))
+        if (self.sign_method == "user_mode") != (self.sign_user_mode is not None):
+            raise ValueError("sign_user_mode goes with sign_method user_mode (and user_mode needs it)")
         if self.damping_overrides is not None and self.damping_interpolated is not None:
             raise ValueError("damping_overrides or damping_interpolated, not both")
         if self.damping_overrides:
@@ -186,7 +198,8 @@ class CaseOptionsP(Params):
 
 # option -> case types (LOAD_CASE_TYPES names) it applies to
 OPTION_CASES = {
-    "eccentricity": ("ResponseSpectrum",), "diaphragm_eccentricities": ("ResponseSpectrum",),
+    "eccentricity": ("ResponseSpectrum",), "sign_method": ("ResponseSpectrum",),
+    "diaphragm_eccentricities": ("ResponseSpectrum",),
     "damping_overrides": ("ResponseSpectrum", "LinearHistory"),
     "damping_interpolated": ("ResponseSpectrum", "LinearHistory"),
     "modal_combination_parameters": ("ResponseSpectrum",), "eigen_parameters": ("Modal",),
@@ -207,12 +220,19 @@ def case_type(sap: Any, name: str) -> tuple[str, int]:
     return LOAD_CASE_TYPES.get(int(t[0]), str(t[0])), int(t[1])
 
 
-def read_case_options(sap: Any, name: str, kind: str, sub: int) -> dict[str, Any]:
+def read_case_options(sap: Any, name: str, kind: str, sub: int, software: str = "") -> dict[str, Any]:
     out: dict[str, Any] = {}
+    sw_v24 = kind == "ResponseSpectrum" and has_v24_method(sap, software, sap.LoadCases.ResponseSpectrum,
+                                                            "GetSignMethod")
     if kind == "ResponseSpectrum":
         e = _try(sap, "LoadCases.ResponseSpectrum.GetEccentricity", name)
         if e:
             out["eccentricity"] = _r(e[0])
+        sg = _try(sap, "LoadCases.ResponseSpectrum.GetSignMethod", name) if sw_v24 else None
+        if sg:
+            out["sign_method"] = {v: k for k, v in SIGN_METHOD.items()}.get(int(sg[0]), int(sg[0]))
+            if int(sg[0]) == SIGN_METHOD["user_mode"]:
+                out["sign_user_mode"] = int(sg[1])
         d = _try(sap, "LoadCases.ResponseSpectrum.GetDiaphragmEccentricityOverride", name)
         if d and int(d[0]):
             out["diaphragm_eccentricities"] = [{"diaphragm": str(a), "eccentricity": _r(b)}
@@ -282,12 +302,12 @@ def read_case_options(sap: Any, name: str, kind: str, sub: int) -> dict[str, Any
 
 
 @action("set_load_case_options", "Options of an existing load case that define_load_case leaves at the program's "
-        "defaults, from the designer: response spectrum eccentricity[[S:, diaphragm eccentricities, damping per "
+        "defaults, from the designer: response spectrum eccentricity[[EF:, sign method]][[S:, diaphragm eccentricities, damping per "
         "mode or interpolated, modal-combination parameters]]; modal eigen solver parameters; nonlinear static / "
         "staged solution control, hinge unloading and target force[[S:; nonlinear direct / FNA history solution "
         "control; modal history motion type; moving-load directional factors]]. Answers with the options read "
         "back.", "Definitions", "edit", CaseOptionsP,
-        fields={"diaphragm_eccentricities": "S", "damping_overrides": "S", "damping_interpolated": "S",
+        fields={"sign_method": "EF", "sign_user_mode": "EF", "diaphragm_eccentricities": "S", "damping_overrides": "S", "damping_interpolated": "S",
                 "modal_combination_parameters": "S", "direct_solution_control": "S", "fna_solution_control": "S",
                 "motion_type": "S", "directional_factors": "S"})
 def set_load_case_options(p: CaseOptionsP) -> dict[str, Any]:
@@ -309,7 +329,10 @@ def set_load_case_options(p: CaseOptionsP) -> dict[str, Any]:
             miss = [d.diaphragm for d in p.diaphragm_eccentricities if d.diaphragm not in have]
             if miss:
                 raise CSIValidationError(f"Diaphragms not defined: {miss}", hint="define_diaphragm makes one.")
-        before = read_case_options(sap, p.name, kind, sub)
+        before = read_case_options(sap, p.name, kind, sub, p.software)
+        if p.sign_method and not has_v24_method(sap, p.software, sap.LoadCases.ResponseSpectrum, "SetSignMethod"):
+            raise CSIValidationError("This program version has no ResponseSpectrum.SetSignMethod (it came with "
+                                     "ETABS 24 / SAFE 24).", hint="Set the sign in the load case form.")
         if p.modal_combination_parameters and "modal_combination_parameters" not in before:
             raise CSIValidationError(f"The modal combination of '{p.name}' could not be read.")
         given = {k: (v.model_dump() if hasattr(v, "model_dump") else
@@ -321,7 +344,7 @@ def set_load_case_options(p: CaseOptionsP) -> dict[str, Any]:
             return _dry(plan, model_locked=bridge.is_locked(sap))
         snap, was_locked = _start_edit(p, sap, "before_case_options", "change load case options")
         _apply(sap, p, kind, before)
-        after = read_case_options(sap, p.name, kind, sub)
+        after = read_case_options(sap, p.name, kind, sub, p.software)
     out = {**plan, "after": after, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
     if p.hinge_unloading and after.get("hinge_unloading") == 0:
         out["hinge_unloading_note"] = (
@@ -338,6 +361,9 @@ def _apply(sap: Any, p: CaseOptionsP, kind: str, before: dict[str, Any] | None =
     rs = lc.ResponseSpectrum
     if p.eccentricity is not None:
         api_call("LoadCases.ResponseSpectrum.SetEccentricity", rs.SetEccentricity, n, p.eccentricity)
+    if p.sign_method is not None:
+        api_call("LoadCases.ResponseSpectrum.SetSignMethod", rs.SetSignMethod, n, SIGN_METHOD[p.sign_method],
+                 p.sign_user_mode or 1)
     for d in p.diaphragm_eccentricities or []:
         api_call("LoadCases.ResponseSpectrum.SetDiaphragmEccentricityOverride", rs.SetDiaphragmEccentricityOverride,
                  n, d.diaphragm, d.eccentricity)
@@ -413,6 +439,9 @@ def _compare(p: CaseOptionsP, after: dict[str, Any]) -> dict[str, Any]:
     wrong: dict[str, Any] = {}
     if p.eccentricity is not None and "eccentricity" in after and not _close(after["eccentricity"], p.eccentricity):
         wrong["eccentricity"] = after["eccentricity"]
+    if p.sign_method and "sign_method" in after and (after["sign_method"] != p.sign_method or (
+            p.sign_user_mode is not None and after.get("sign_user_mode") != p.sign_user_mode)):
+        wrong["sign_method"] = {k: after.get(k) for k in ("sign_method", "sign_user_mode")}
     if p.damping_overrides and "damping_overrides" in after:
         got = {d["mode"]: d["damping"] for d in after["damping_overrides"]}
         if any(not _close(got.get(m.mode), m.damping) for m in p.damping_overrides):

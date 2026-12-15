@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.36.0 - unreleased (branch v24-support)
+
+ETABS 24 and SAFE 24 (API 2.17.0, additive over 23). All 20 live suites pass on ETABS 24 and SAFE 24 with no change
+to the server; new features below are measured on ETABS 24.0.0 / SAFE 24.0.0 (tests/live_plots.py,
+tests/live_v24.py). Calls to methods that are new in 24 are gated on the program's major version
+(csi_bridge.has_v24_method), so ETABS / SAFE 23 keep the earlier route.
+
+- plot_results (new): slab and wall contours (M11 / M22 / M12 / V13 / V23 / F11 / F22 / F12 ...), SAFE design-strip
+  diagrams and frame diagrams as PNG, drawn by the MCP from the program's results (the API cannot export the
+  program's own display). Drawn with reportlab and Pillow, which are bundled in the exe.
+- define_grid_system (ETABS / SAFE 24): grid lines go through GridSys.SetGridSysCartesian_1; the other axis,
+  general lines, reference planes, bubble size and colour are kept. Older programs use the table edit as before.
+- add_or_delete_story (new, ETABS 24): Story.AddStory / DeleteStory.
+- assign_point_or_frame_load: load_size [x, y] on point loads (punching shear), PointObj.SetLoadForce_1, read back.
+- create_frames / create_areas: 10 or more objects by coordinates go in one AddMultipleByCoord call (ETABS /
+  SAFE 24); the answer says added_by.
+- set_load_case_options: sign_method (unsigned | dominant_mode | governing_sign_group | user_mode) and
+  sign_user_mode for response-spectrum cases (ETABS 24).
+- MAT_TYPES: 9 = Soil. Stale units arguments removed from live_86 / live_88 / live_811.
+
 ## 0.35.0 - 2026-12-08
 
 Gemini audit of 0.34.1 (8 Dec 2026, copy folder "CSI MCP - Gemini") merged, and Gemini support added. Record with

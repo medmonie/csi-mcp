@@ -260,6 +260,26 @@ def api_value(method: str, func: Callable[..., T], *args: Any) -> T:
         raise CSIApiError(method, detail=f"COM error: {exc}") from exc
 
 
+def program_major(sap: Any) -> int | None:
+    """Major version of the program behind sap (GetVersion, e.g. '24.0.0' -> 24); None when it cannot be read."""
+    try:
+        outs = sap.GetVersion()
+        return int(str(outs[0]).strip().split(".")[0])
+    except Exception:  # noqa: BLE001 - unknown version: callers take the older route
+        return None
+
+
+def has_v24_method(sap: Any, software: str, iface: Any, method: str) -> bool:
+    """True when a method added with ETABS 24 / SAFE 24 may be called. The comtypes wrappers are generated from
+    the newest registered type library, so they list the method even when an older program (ETABS 23, whose
+    interface is shorter) answers: calling a vtable slot it does not have would crash. So both the wrapper and
+    the program's major version (24 or later) must have it. SAP2000 27's library has none of these methods."""
+    if software not in ("ETABS", "SAFE") or getattr(iface, method, None) is None:
+        return False
+    major = program_major(sap)
+    return major is not None and major >= 24
+
+
 def as_list(value: Any) -> list[Any]:
     """Convert a COM SAFEARRAY / tuple / None to a Python list."""
     if value is None:

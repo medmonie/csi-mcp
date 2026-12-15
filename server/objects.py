@@ -14,7 +14,8 @@ from pydantic import Field, model_validator
 from actions import (
     ALLOW_UNLOCK, DRY_RUN, SNAPSHOT, SOFTWARE, UNITS, ActionFailed, Params, _dry, _refresh_view, action, bridge,
 )
-from csi_bridge import CSIApiError, CSIValidationError, Software, UnitPreset, api_call, as_list, describe_units
+from csi_bridge import CSIApiError, CSIValidationError, Software, UnitPreset, api_call, as_list, describe_units, \
+    has_v24_method
 from model_read import _area_assign, _frame_assign, _names, _point_assign, _try
 from modelling import _start_edit, _targets
 
@@ -25,6 +26,41 @@ RESTRAINTS = {"fixed": [True] * 6, "pinned": [True, True, True, False, False, Fa
 XYZ = Field(min_length=3, max_length=3, description="[x, y, z] in the length unit of `units`")
 GROUP = Field(default=None, description="a group: all its objects of this kind")
 MAX = 5000
+BULK_MIN = 10   # from this many objects given by coordinates, ETABS / SAFE 24 add them in one AddMultipleByCoord call
+
+
+def _bulk_add(sap: Any, software: str, kind: str, items: list, prop: str) -> list[str] | None:
+    """ETABS / SAFE 24: add frames / areas given by coordinates in one call (FrameObj / AreaObj.AddMultipleByCoord,
+    measured on ETABS 24.0.0, 15 Dec 2026). None = not used (older program, few objects, or point names given),
+    or the call failed with nothing added: the caller adds them one by one."""
+    coll = sap.FrameObj if kind == "frame" else sap.AreaObj
+    if len(items) < BULK_MIN or not has_v24_method(sap, software, coll, "AddMultipleByCoord"):
+        return None
+    ends = [it.points if kind == "area" else (it.start, it.end) for it in items]
+    if any(isinstance(c, str) for e in ends for c in e):
+        return None
+    iface = "FrameObj" if kind == "frame" else "AreaObj"
+    before = len(_names(sap, iface))
+    n = len(items)
+    try:
+        if kind == "frame":
+            xyz = [[float(e[end][i]) for e in ends] for end in (0, 1) for i in range(3)]   # XI YI ZI XJ YJ ZJ
+            o = api_call("FrameObj.AddMultipleByCoord", coll.AddMultipleByCoord, n, *xyz,
+                         [], [prop] * n, [it.name or "" for it in items], "Global")
+            names = [str(x) for x in as_list(o[6])]
+        else:
+            o = api_call("AreaObj.AddMultipleByCoord", coll.AddMultipleByCoord, n, [len(e) for e in ends],
+                         [float(c[0]) for e in ends for c in e], [float(c[1]) for e in ends for c in e],
+                         [float(c[2]) for e in ends for c in e], [], [prop] * n, [it.name or "" for it in items],
+                         "Global")
+            names = [str(x) for x in as_list(o[4])]
+    except CSIApiError:
+        if len(_names(sap, iface)) == before:   # nothing added: one by one
+            return None
+        raise
+    if len(names) != n or not all(names):
+        raise CSIValidationError(f"AddMultipleByCoord returned {len(names)} names for {n} objects.")
+    return names
 
 
 def _restraint(value: Any) -> list[bool]:
@@ -180,8 +216,11 @@ def create_frames(p: FramesP) -> dict[str, Any]:
     out = []
     with bridge.units_scope(sap, p.units):
         snap, was_locked = _start_edit(p, sap, "before_frames", "add frames")
-        for f in p.frames:
-            if isinstance(f.start, str) and isinstance(f.end, str):
+        bulk = _bulk_add(sap, p.software, "frame", p.frames, section)
+        for k, f in enumerate(p.frames):
+            if bulk:
+                o = [bulk[k]]
+            elif isinstance(f.start, str) and isinstance(f.end, str):
                 o = api_call("FrameObj.AddByPoint", sap.FrameObj.AddByPoint, f.start, f.end, "", section, f.name)
             else:
                 ends = []
@@ -202,7 +241,8 @@ def create_frames(p: FramesP) -> dict[str, Any]:
             out.append(rec)
         _refresh_view(sap)
         free = _etabs_base_free(sap, p.software, [pt for r in out for pt in r["points"]])
-    res = {**plan, "created": out, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
+    res = {**plan, "created": out, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {}),
+           **({"added_by": "FrameObj.AddMultipleByCoord (one call)"} if bulk else {})}
     if free:
         res.update(free_base_level_points=free[:50], note=BASE_NOTE)
     return res
@@ -256,9 +296,12 @@ def create_areas(p: AreasP) -> dict[str, Any]:
     prop = p.section or "Default"
     with bridge.units_scope(sap, p.units):
         snap, was_locked = _start_edit(p, sap, "before_areas", "add areas")
-        for a in p.areas:
+        bulk = _bulk_add(sap, p.software, "area", p.areas, prop)
+        for k, a in enumerate(p.areas):
             n = len(a.points)
-            if isinstance(a.points[0], str):
+            if bulk:
+                o = [bulk[k]]
+            elif isinstance(a.points[0], str):
                 o = api_call("AreaObj.AddByPoint", sap.AreaObj.AddByPoint, n, list(a.points), "", prop, a.name)
             else:
                 xs, ys, zs = ([float(c[i]) for c in a.points] for i in range(3))
@@ -278,7 +321,8 @@ def create_areas(p: AreasP) -> dict[str, Any]:
             out.append(rec)
         _refresh_view(sap)
         free = _etabs_base_free(sap, p.software, [pt for r in out for pt in r["points"]])
-    res = {**plan, "created": out, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
+    res = {**plan, "created": out, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {}),
+           **({"added_by": "AreaObj.AddMultipleByCoord (one call)"} if bulk else {})}
     if free:
         res.update(free_base_level_points=free[:50], note=BASE_NOTE)
     return res

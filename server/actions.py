@@ -36,6 +36,7 @@ from csi_bridge import (
     api_call,
     as_list,
     describe_units,
+    has_v24_method,
     same_file,
     user_path,
 )
@@ -165,10 +166,22 @@ class LoadP(Params):
     frame_load_shape: Literal["distributed", "point"] = Field(default="distributed", description=(
         "frame only: distributed (per length, values as above) | point (a concentrated force / moment on the frame: "
         "values [P, relative distance 0..1])"))
+    load_size: list[float] | None = Field(default=None, min_length=2, max_length=2, description=(
+        "[[EF:point only: [x, y] size of the loaded area for punching shear (length units), e.g. a column "
+        "footprint on a slab; ETABS / SAFE 24 and later (PointObj.SetLoadForce_1)]]"))
     units: UnitPreset = UNITS
     allow_unlock: bool = ALLOW_UNLOCK
     dry_run: bool = DRY_RUN
     snapshot: bool = SNAPSHOT
+
+    @model_validator(mode="after")
+    def _size(self) -> "LoadP":
+        if self.load_size is not None:
+            if self.target_type != "point":
+                raise ValueError("load_size applies to point loads")
+            if any(not (v >= 0) for v in self.load_size):
+                raise ValueError("load_size: two sizes >= 0")
+        return self
 
 
 class AnalysisP(Params):
@@ -567,8 +580,9 @@ _FRAME_DIRS = {"local1": 1, "local2": 2, "local3": 3, "x": 4, "y": 5, "z": 6, "p
 
 
 @action("assign_point_or_frame_load", "Point forces / moments on joints, or distributed or concentrated loads on "
-        "frames, in an existing load pattern; every object's return code is checked and reported.", "Modelling",
-        "edit", LoadP)
+        "frames, in an existing load pattern; every object's return code is checked and reported.[[EF: Point loads "
+        "can carry the loaded area's size for punching shear (load_size, ETABS / SAFE 24).]]", "Modelling",
+        "edit", LoadP, fields={"load_size": "EF"})
 def assign_point_or_frame_load(p: LoadP) -> dict[str, Any]:
     if len(set(p.object_names)) != len(p.object_names):
         raise CSIValidationError("object_names must contain each target only once.")
@@ -614,6 +628,10 @@ def assign_point_or_frame_load(p: LoadP) -> dict[str, Any]:
                 raise CSIValidationError("Relative distances must satisfy 0 <= rel_d1 < rel_d2 <= 1.")
         else:
             raise CSIValidationError("Frame loads take [w], [w1, w2] or [w1, w2, rel_d1, rel_d2].")
+    if p.load_size is not None and not has_v24_method(sap, p.software, sap.PointObj, "SetLoadForce_1"):
+        raise CSIValidationError("load_size needs PointObj.SetLoadForce_1, which came with ETABS 24 / SAFE 24; "
+                                 "this program does not have it.",
+                                 hint="Leave load_size out, or give the punching load size in the program.")
     # ETABS and SAFE return 0 (success) for a name that does not exist, so check the names against the model.
     collection = "PointObj" if p.target_type == "point" else "FrameObj"
     existing = set(bridge.name_list(sap, collection))
@@ -642,12 +660,35 @@ def assign_point_or_frame_load(p: LoadP) -> dict[str, Any]:
         if p.target_type == "point":
             for name in targets:
                 try:
-                    api_call(f"PointObj.SetLoadForce('{name}')", sap.PointObj.SetLoadForce,
-                             name, p.load_pattern, list(vector), p.replace, "Global", 0)
+                    if p.load_size is not None:
+                        api_call(f"PointObj.SetLoadForce_1('{name}')", sap.PointObj.SetLoadForce_1, name,
+                                 p.load_pattern, list(vector), float(p.load_size[0]), float(p.load_size[1]),
+                                 p.replace, "Global", 0)
+                    else:
+                        api_call(f"PointObj.SetLoadForce('{name}')", sap.PointObj.SetLoadForce,
+                                 name, p.load_pattern, list(vector), p.replace, "Global", 0)
                     succeeded.append(name)
                 except CSIApiError as exc:
                     failed.append({"object": name, "error": str(exc)})
             detail: dict[str, Any] = {"vector_F1_F2_F3_M1_M2_M3": vector, "applied_as": applied}
+            if p.load_size is not None:
+                detail["load_size"] = list(p.load_size)
+                back = {}
+                for name in succeeded:
+                    try:
+                        g = api_call(f"PointObj.GetLoadForce_1('{name}')", sap.PointObj.GetLoadForce_1, name)
+                    except CSIApiError:
+                        g = None
+                    if g:
+                        sizes = [(float(x), float(y)) for pat, x, y in zip(as_list(g[2]), as_list(g[11]),
+                                                                           as_list(g[12])) if str(pat) == p.load_pattern]
+                        back[name] = [list(t) for t in sizes]
+                detail["load_size_read_back"] = back
+                bad = {n: v for n, v in back.items()
+                       if not any(abs(a - p.load_size[0]) < 1e-9 + 1e-6 * abs(p.load_size[0])
+                                  and abs(b - p.load_size[1]) < 1e-9 + 1e-6 * abs(p.load_size[1]) for a, b in v)}
+                if bad:
+                    detail["not_kept_as_given"] = {"load_size": bad}
         else:
             code = _FRAME_DIRS[dkey]
             csys = "Local" if code <= 3 else "Global"

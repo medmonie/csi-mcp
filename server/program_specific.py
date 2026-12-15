@@ -78,6 +78,89 @@ def define_stories(p: StoriesP) -> dict[str, Any]:
             "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 
+class StoryEditP(_EditP):
+    operation: Literal["add", "delete"] = Field(description=(
+        "add: insert stories above a story | delete: remove a story (as the Story Data form's Add / Delete Story)"))
+    story: str = Field(min_length=1, description="add: the story the new ones go above (Base allowed) | delete: the "
+                                                 "story to delete (not Base)")
+    height: float | None = Field(default=None, gt=0, description="add: height of each new story (length units)")
+    count: int = Field(default=1, ge=1, le=200, description="add: number of stories (default 1)")
+    names: list[str] | None = Field(default=None, max_length=200, description=(
+        "add: names of the new stories, lowest first (default: the program's next free names)"))
+    keep_elevations: bool = Field(default=False, description=(
+        "add: false (default) = the stories above move up with their objects (keep story heights) | true = no "
+        "story line moves; the story above becomes shorter (keep story elevations)"))
+    replicate_story: str | None = Field(default=None, description=(
+        "add: copy this story's objects into each new story (not with keep_elevations)"))
+    keep_structure: bool = Field(default=False, description=(
+        "delete: false (default) = the story's objects are deleted and the stories above move down | true = only "
+        "the story line goes; objects stay and the story above becomes taller"))
+
+    @model_validator(mode="after")
+    def _check(self) -> "StoryEditP":
+        if self.operation == "add":
+            if self.height is None:
+                raise ValueError("add needs height")
+            if self.names is not None and len(self.names) != self.count:
+                raise ValueError("names: one per new story (count)")
+            if self.replicate_story and self.keep_elevations:
+                raise ValueError("replicate_story cannot go with keep_elevations")
+        elif self.story.strip().lower() == "base":
+            raise ValueError("Base cannot be deleted")
+        return self
+
+
+@action("add_or_delete_story", "Add stories above a story (keep the heights or the elevations of the stories above, "
+        "optionally copy a story's objects) or delete a story (with its objects, or only the story line), as the "
+        "Story Data form does. ETABS 24 and later (Story.AddStory / DeleteStory). Answers with the stories before "
+        "and after.", "Model", "edit", StoryEditP, programs="E")
+def add_or_delete_story(p: StoryEditP) -> dict[str, Any]:
+    from csi_bridge import has_v24_method
+    sap = bridge.sap_model(p.software)
+    method = "AddStory" if p.operation == "add" else "DeleteStory"
+    if not has_v24_method(sap, p.software, sap.Story, method):
+        raise CSIValidationError(f"Story.{method} came with ETABS 24; this ETABS does not have it.",
+                                 hint="define_stories sets the whole story table instead.")
+    with bridge.units_scope(sap, p.units):
+        before = read_stories(sap)
+        have = [s["name"] for s in before["stories"]]
+        if p.story not in have and not (p.operation == "add" and p.story.lower() == "base"):
+            raise CSIValidationError(f"Story '{p.story}' not found.", hint=f"Stories: {have}")
+        if p.replicate_story and p.replicate_story not in have:
+            raise CSIValidationError(f"Story '{p.replicate_story}' not found.", hint=f"Stories: {have}")
+        clash = [n for n in p.names or [] if n in have]
+        if clash or (p.names and len(set(p.names)) != len(p.names)):
+            raise CSIValidationError(f"New story names must be new and different: {clash or p.names}")
+        plan = {k: v for k, v in p.model_dump().items() if k in (
+            "operation", "story", "height", "count", "names", "keep_elevations", "replicate_story", "keep_structure")
+            and (p.operation == "add") == (k not in ("keep_structure",))}
+        plan.update(stories_before=before, units=describe_units(p.units))
+        if p.dry_run:
+            return _dry(plan, model_locked=bridge.is_locked(sap))
+        snap, was_locked = _start_edit(p, sap, "before_story_edit", f"{p.operation} a story")
+        extra: dict[str, Any] = {}
+        if p.operation == "add":
+            o = api_call("Story.AddStory", sap.Story.AddStory, p.story, float(p.height), list(p.names or []), [],
+                         p.count, p.keep_elevations, p.replicate_story or "")
+            extra["new_stories"] = [str(x) for x in as_list(o[1])] if o and len(o) > 1 else []
+        else:
+            api_call("Story.DeleteStory", sap.Story.DeleteStory, p.story, p.keep_structure)
+        after = read_stories(sap)
+    _refresh_view(sap)
+    names_after = [s["name"] for s in after["stories"]]
+    wrong = []
+    if p.operation == "add":
+        if len(names_after) != len(have) + p.count or any(n not in names_after for n in p.names or []):
+            wrong.append({"stories": names_after})
+    elif p.story in names_after:
+        wrong.append({"still_there": p.story})
+    out = {**plan, **extra, "stories_after": after, "model_was_unlocked": was_locked,
+           **({"snapshot": snap} if snap else {})}
+    if wrong:
+        out["not_kept_as_given"] = wrong
+    return out
+
+
 # --------------------------------------------------------------------------- diaphragms
 
 class DiaphragmP(_EditNoUnitsP):

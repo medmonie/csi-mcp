@@ -21,7 +21,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import ActionFailed, Params, _dry, _refresh_view, action, bridge
-from csi_bridge import CSIValidationError, api_call, as_list, describe_units
+from csi_bridge import CSIValidationError, api_call, as_list, describe_units, has_v24_method
 from db_edit import edit_table, read_table
 from model_read import _try
 from modelling import _start_edit, _targets
@@ -88,6 +88,45 @@ def read_grid(sap: Any, sw: str, name: str) -> dict[str, Any] | None:
                 for i, o, v, b in zip(as_list(ids), as_list(ords), as_list(vis), as_list(bub))]
     return {"name": name, "type": str(g[3]), "origin": [_r(g[0]), _r(g[1])], "rotation": _r(g[2]),
             "x_lines": lines2(g[6], g[8], g[10], g[12])[:nx], "y_lines": lines2(g[7], g[9], g[11], g[13])[:ny]}
+
+
+_BUB_IN = {"a": "Start", "b": "End"}
+
+
+def _typed_lines(sap: Any, sw: str, p: "GridP") -> str | None:
+    """ETABS / SAFE 24: grid lines through GridSys.SetGridSysCartesian_1 (typed), keeping what the call is not asked
+    to change (the other axis, general lines, reference planes, story range, bubble size, colour) as read with
+    GetGridSysCartesian_1. Measured on ETABS 24.0.0 (15 Dec 2026): bubbles are given as Start / End and read back
+    as a / b. None = not possible here (older program, not Cartesian, a value it cannot keep): the table route."""
+    gs = sap.GridSys
+    if not has_v24_method(sap, sw, gs, "SetGridSysCartesian_1"):
+        return None
+    g = _try(sap, "GridSys.GetGridSysCartesian_1", p.name)
+    if not g or len(g) < 30:
+        return None
+    def bubbles(vals: Any) -> list[str] | None:
+        out = [_BUB_IN.get(str(v), None) for v in as_list(vals)]
+        return None if any(v is None for v in out) else out
+    keep_x, keep_y, keep_gen = bubbles(g[12]), bubbles(g[17]), bubbles(g[25])
+    if (p.x_lines is None and keep_x is None) or (p.y_lines is None and keep_y is None) or keep_gen is None:
+        return None
+    def axis(lines: list | None, ids: Any, ords: Any, vis: Any, keep: list[str], default: str):
+        if lines is None:
+            return [str(x) for x in as_list(ids)], [float(x) for x in as_list(ords)], \
+                [bool(x) for x in as_list(vis)], keep
+        return [ln.id for ln in lines], [float(ln.ordinate) for ln in lines], [bool(ln.visible) for ln in lines], \
+            [(ln.bubble or default).title() for ln in lines]
+    xi, xo, xv, xb = axis(p.x_lines, g[9], g[10], g[11], keep_x or [], "end")
+    yi, yo, yv, yb = axis(p.y_lines, g[14], g[15], g[16], keep_y or [], "start")
+    api_call("GridSys.SetGridSysCartesian_1", gs.SetGridSysCartesian_1, p.name, float(g[0]), float(g[1]),
+             float(g[2]), bool(g[3]), str(g[4] or ""), str(g[5] or ""), float(g[6]), int(g[7]),
+             len(xi), xi, xo, xv, xb, len(yi), yi, yo, yv, yb,
+             int(g[18]), [str(x) for x in as_list(g[19])], [float(x) for x in as_list(g[20])],
+             [float(x) for x in as_list(g[21])], [float(x) for x in as_list(g[22])],
+             [float(x) for x in as_list(g[23])], [bool(x) for x in as_list(g[24])], keep_gen,
+             int(g[26]), [str(x) for x in as_list(g[27])], [float(x) for x in as_list(g[28])],
+             [bool(x) for x in as_list(g[29])])
+    return "GridSys.SetGridSysCartesian_1"
 
 
 def _systems(sap: Any, sw: str) -> list[str]:
@@ -160,7 +199,10 @@ def define_grid_system(p: GridP) -> dict[str, Any]:
             api_call("GridSys.SetGridSys", sap.GridSys.SetGridSys, p.name, float(org[0]), float(org[1]), float(rot))
             axes = {"X (Cartesian)": p.x_lines, "Y (Cartesian)": p.y_lines}
             given = {a for a, v in axes.items() if v is not None}
-            if given:
+            typed = _typed_lines(sap, sw, p) if given else None
+            if typed:
+                extra["grid_lines_set_by"] = typed
+            elif given:
                 rows = [{"Name": p.name, "LineType": a, "ID": ln.id, "Ordinate": repr(ln.ordinate),
                          "BubbleLoc": (ln.bubble or ("end" if a.startswith("X") else "start")).title(),
                          "Visible": "Yes" if ln.visible else "No"} for a, lst in axes.items() for ln in lst or []]
