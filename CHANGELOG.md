@@ -22,6 +22,20 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
   2026): values identical in ETABS, SAP2000 and SAFE; ETABS / SAFE legend step 12 added (it was drawn with 20, so
   the colours did not match the program's); each contour now carries the program's status line, Max / Min and
   where they are.
+- plot_results finishing (tests/live_plots_finish.py, ETABS 24, SAP2000 27, SAFE 24, 15 Dec 2026):
+  - plans carry the grid lines with bubbles and labels (close lines stagger their bubbles), supports and columns;
+    strip diagrams too.
+  - slab_deflection: Uz / Ux / Uy contours per level from the joint displacements (= get_results, all three).
+  - punching (ETABS / SAFE): critical perimeters and D/C ratios per level from 'Concrete Slab Design - Punching
+    Shear Data'; red above 1.0. The table is in the model's database units whatever the present units (measured on
+    CSI's kip-in example RC-PN Ex001): checks are placed at their points' API coordinates and the perimeter scaled
+    to match. Ratios identical to SAFE's Punching Shear Design display.
+  - soil_pressure: mats / footings on area springs per level, from the 'Soil Pressures' table in ETABS / SAFE (range
+    = the table, same picture as SAFE's Soil Pressure display) and as area spring stiffness x Uz in SAP2000, which
+    has no such output (= k x U3); compression only / tension only springs give 0 where they separate. Elements
+    with tension or separated joints are outlined in red and counted (uplift_elements).
+  - export_report: plots section (plots: [{plot, load_case_or_combo, components, levels}]) puts these pictures in
+    the PDF / Word / RTF report; the slab contours of result_diagrams carry grids and supports too.
 - MAT_TYPES: 9 = Soil. Stale units arguments removed from live_86 / live_88 / live_811.
 
 ## 0.35.0 - 2026-12-08

@@ -34,11 +34,19 @@ from table_tools import (
     TableError, filter_by_cases, id_columns, resolve_exact_key, rows_to_dataframe, suggest_keys,
 )
 
-SECTIONS = ("cover", "model", "diagrams", "definitions", "tables", "results", "result_diagrams", "design")
+SECTIONS = ("cover", "model", "diagrams", "definitions", "tables", "results", "result_diagrams", "plots", "design")
 DESIGN_KINDS = ("steel_frame", "concrete_frame", "concrete_slab", "shear_wall")
 RESULT_VIEWS = ("deformed", "reactions", "frame_forces", "shell_contours", "story_charts")
 VIEWS = ("overview", "plans", "elevations", "loads")
 RESULT_TYPES = ("base_reactions", "story_drifts", "modal_periods", "joint_displacements")
+
+
+class ReportPlot(Params):
+    plot: Literal["slab_contours", "wall_contours", "strip_forces", "frame_forces", "slab_deflection", "punching",
+                  "soil_pressure"] = Field(description="a plot_results picture kind (see plot_results)")
+    load_case_or_combo: str | None = Field(default=None, description="case or combination (not for punching)")
+    components: list[str] | None = Field(default=None, max_length=8, description="as plot_results components")
+    levels: list[str] | None = Field(default=None, max_length=50, description="as plot_results levels")
 
 
 class ReportP(Params):
@@ -50,9 +58,9 @@ class ReportP(Params):
         "<date-time>.<format>"))
     overwrite: bool = Field(default=False, description="replace an existing file at output_path")
     sections: list[Literal["cover", "model", "diagrams", "definitions", "tables", "results", "result_diagrams",
-                           "design"]] | None = Field(default=None, description=(
-        "cover | model | diagrams | definitions | tables | results | result_diagrams | design; default: all (tables "
-        "only when table_keys are given; results and result diagrams only when the model has results; design for "
+                           "plots", "design"]] | None = Field(default=None, description=(
+        "cover | model | diagrams | definitions | tables | results | result_diagrams | plots | design; default: all "
+        "(tables only when table_keys are given, plots only when plots are given; results and result diagrams only when the model has results; design for "
         "every design kind that has design results)"))
     design_kinds: list[Literal["steel_frame", "concrete_frame", "concrete_slab", "shear_wall"]] | None = Field(
         default=None, description="design section: steel_frame | concrete_frame[[EF: | concrete_slab]][[E: | "
@@ -82,6 +90,10 @@ class ReportP(Params):
         "load patterns to draw; default every pattern that has loads assigned (up to 20)"))
     max_plans: int = Field(default=12, ge=1, le=60, description="most plans / elevations drawn, the busiest first "
                                                                "(default 12 each)")
+    plots: list[ReportPlot] | None = Field(default=None, max_length=20, description=(
+        "plot_results pictures to put in the report (plots section), each {plot, load_case_or_combo, components, "
+        "levels}: slab / wall contours, strip forces, frame forces, slab deflection, punching, soil pressure - the "
+        "same pictures plot_results draws, with grid lines and supports"))
     table_keys: list[str] | None = Field(default=None, max_length=30, description=(
         "database tables to include (exact keys from list_available_tables)"))
     load_cases_or_combos: list[str] | None = Field(default=None, description="cases / combinations for tables and "
@@ -124,7 +136,8 @@ def _project_info(sap: Any) -> list[dict[str, str]]:
 
 
 def gather(p: ReportP) -> dict[str, Any]:
-    sections = list(p.sections) if p.sections else [s for s in SECTIONS if s != "tables" or p.table_keys]
+    sections = list(p.sections) if p.sections else [s for s in SECTIONS if (s != "tables" or p.table_keys)
+                                                    and (s != "plots" or p.plots)]
     sap = bridge.sap_model(p.software)
     data: dict[str, Any] = {"sections": sections, "skipped": [], "status": _status_core(p.software)}
     try:
@@ -160,6 +173,21 @@ def gather(p: ReportP) -> dict[str, Any]:
                     data["skipped"] += data["rdiag"]["skipped"]
                 except (CSIError, TableError, KeyError, ValueError) as exc:
                     data["skipped"].append(("result diagrams", str(exc)[:300]))
+    if "plots" in sections:
+        import plots as pl
+        data["plots"] = []
+        if not p.plots:
+            data["skipped"].append(("plots", "no plots given"))
+        for spec in p.plots or []:
+            what = f"plot {spec.plot}" + (f" {spec.load_case_or_combo}" if spec.load_case_or_combo else "")
+            try:
+                res, drawings = pl.drawings_for(pl.PlotP(software=p.software, units=p.units, **spec.model_dump()))
+            except (CSIError, TableError, ValueError) as exc:
+                data["skipped"].append((what, str(exc)[:300]))
+                continue
+            data["skipped"] += [(f"{what}: {a}", b) for a, b in res.get("skipped", [])]
+            for f, d in zip(res["files"], drawings):
+                data["plots"].append((f, d))
     if "definitions" in sections:
         d = list_definitions(DefinitionsP(software=p.software, max_items=5000))
         combos = d["load_combinations"].get("items", []) if d["load_combinations"].get("available", True) else []
@@ -533,14 +561,14 @@ class _Pdf:
             def level_name(z: float) -> str:
                 return next((s_["name"] for s_ in stories if abs(s_["elevation"] - z) < 1e-3), f"Z = {dg._fmt(z)}")
 
-            def contour(title: str, comp: str, els: list[dict], where: str) -> None:
+            def contour(title: str, comp: str, els: list[dict], where: str, ov: dict | None = None) -> None:
                 if max((abs(x) for e in els for x in e["vals"]), default=0.0) < 1e-6:
                     self.data["skipped"].append((f"{comp} contour, {where}",
                                                  f"{comp} is zero there (|value| < 1e-6, e.g. membrane decks)"))
                     return
                 raw = [x for e in els for x in e["vals"]]
                 avg = {"program_default": None, "joints": True, "none": False}[self.p.contour_averaging]
-                d, (lo, hi) = dg.shell_contour(els, comp, w, h, averaged=avg, style=self.style)
+                d, (lo, hi) = dg.shell_contour(els, comp, w, h, averaged=avg, style=self.style, overlay=ov)
                 un = f"{unit(comp)}/{u['length']}"
                 if avg is not None:
                     how = ((f"averaged at the joints (contour_averaging joints) from {dg._fmt(lo)} to {dg._fmt(hi)} "
@@ -573,7 +601,7 @@ class _Pdf:
                     walls[("Y", round(ys[0], 3))].append(
                         {"poly": [(x, z) for x, _, z in e["xyz"]], "nodes": e["nodes"], "vals": e["values"][wc]})
             for z in sorted(slabs, reverse=True)[:self.p.max_plans]:
-                contour(f"{sc} contour - {level_name(z)}", sc, slabs[z], level_name(z))
+                contour(f"{sc} contour - {level_name(z)}", sc, slabs[z], level_name(z), dg.plan_overlay(geo, z))
             for (ax, c) in sorted(walls, key=lambda k_: -len(walls[k_]))[:self.p.max_plans]:
                 where = f"wall plane {ax} = {dg._fmt(c)}"
                 contour(f"{wc} contour - {where}", wc, walls[(ax, c)], where)
@@ -746,6 +774,32 @@ class _Pdf:
                     if names & set(ratios):
                         block(f"D/C ratios - {title}", "Ratio labelled on each designed member.",
                               dg.ratio_elevation(geo, ratios, axis, c, w, h))
+        return out
+
+    def plots(self) -> list:
+        from reportlab.platypus import KeepTogether
+        items = self.data.get("plots") or []
+        if not items:
+            return []
+        out: list = [self.para("Result pictures", "h1"),
+                     self.para("Drawn by the MCP from the program's results (plot_results), with the program's "
+                               f"contour colours and band steps; forces in {self.units['force']}, lengths in "
+                               f"{self.units['length']}.", "note")]
+        for f, d in items:
+            k = min(1.0, self.avail / float(d.width))
+            if k < 1.0:
+                d.scale(k, k)
+                d.width, d.height = d.width * k, d.height * k
+            rng = (f"from {dg._fmt(f['min'])} to {dg._fmt(f['max'])}" if f.get("min") is not None
+                   and f.get("max") is not None else "")
+            extra = ""
+            if f.get("uplift_elements"):
+                extra = f" Uplift / tension in {f['uplift_elements']} elements (outlined in red)."
+            if f.get("over_1"):
+                extra = f" D/C above 1.0 at points {', '.join(f['over_1'][:20])}."
+            out.append(KeepTogether([self.para(f["title"], "h2"), self.para((rng + "." if rng else "") + extra,
+                                                                            "note"), d]))
+            self.figures += 1
         return out
 
     def skipped(self) -> list:

@@ -672,7 +672,7 @@ cCoordSys,Delete,,x,,,
 cCoordSys,GetCoordSys,,x,,,
 cCoordSys,GetCoordSysCylindrical,,x,,,
 cCoordSys,GetCoordSysType,,x,,,
-cCoordSys,GetCoordSys_2,,x,,x,define_grid_system
+cCoordSys,GetCoordSys_2,,x,,x,define_grid_system;export_report;plot_results
 cCoordSys,GetNameList,,x,,,
 cCoordSys,GetTransformationMatrix,,x,,,
 cCoordSys,SetCoordSys,,x,,x,define_grid_system

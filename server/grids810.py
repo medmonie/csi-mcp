@@ -400,3 +400,26 @@ def define_constraint(p: ConstraintP) -> dict[str, Any]:
         out["message"] = "The constraint read back differently."
         raise ActionFailed(out)
     return out
+
+
+def plan_grids(sap: Any, sw: str) -> dict[str, dict[str, float]]:
+    """Grid lines for plan pictures, in global X / Y: the visible lines of every grid system that is not rotated
+    (rotated systems are left out; their lines are not parallel to the plan axes)."""
+    out: dict[str, dict[str, float]] = {"x": {}, "y": {}}
+    try:
+        names = _systems(sap, sw)
+    except Exception:  # noqa: BLE001 - pictures go without grids
+        return out
+    for name in names:
+        g = read_grid(sap, sw, name)
+        if not g or abs(float(g.get("rotation") or 0)) > 1e-9 or abs(float(g.get("rotation_x") or 0)) > 1e-9 \
+                or abs(float(g.get("rotation_y") or 0)) > 1e-9:
+            continue
+        ox, oy = float(g["origin"][0]), float(g["origin"][1])
+        for ln in g.get("x_lines") or []:
+            if ln.get("visible", True):
+                out["x"][str(ln["id"])] = ox + float(ln["ordinate"])
+        for ln in g.get("y_lines") or []:
+            if ln.get("visible", True):
+                out["y"][str(ln["id"])] = oy + float(ln["ordinate"])
+    return out

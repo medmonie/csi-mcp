@@ -6,7 +6,10 @@ the ETABS 24.0.0 and SAFE 24.0.0 type libraries, 15 Dec 2026). So the pictures a
 15 contour colours and band steps (diagrams.py), from:
 - slab_contours / wall_contours: Results.AreaForceShell (F11 ... V23 per length at the element joints);
 - strip_forces (SAFE / ETABS design strips): the 'Strip Forces' table (P, V2, M3 ... along each strip);
-- frame_forces: Results.FrameForce at the output stations (P, V2, V3, T, M2, M3), per elevation plane.
+- frame_forces: Results.FrameForce at the output stations (P, V2, V3, T, M2, M3), per elevation plane;
+- slab_deflection: Results.JointDispl (Uz, Ux, Uy) at the slab element joints, per level;
+- punching (ETABS / SAFE): the 'Concrete Slab Design - Punching Shear Data' table (after run_design).
+Plans carry the grid lines with their bubbles, the supports and the columns, as the programs' plan views do.
 The values are the program's; the drawing is the MCP's, not a copy of the program window.
 """
 from __future__ import annotations
@@ -26,37 +29,56 @@ from table_tools import rows_to_dataframe
 SHELL_COMPS = ("F11", "F22", "F12", "FMax", "FMin", "FVM", "M11", "M22", "M12", "MMax", "MMin", "V13", "V23", "VMax")
 FRAME_COMPS = ("bending", "P", "V2", "V3", "T", "M2", "M3")
 STRIP_COMPS = ("M3", "V2", "P", "T", "M2", "V3")
+DISP_COMPS = ("Uz", "Ux", "Uy")
+SOIL_TABLE = "Soil Pressures"
 DEFAULTS = {"slab_contours": ["M11", "M22"], "wall_contours": ["F22"], "strip_forces": ["M3"],
-            "frame_forces": ["bending"]}
+            "frame_forces": ["bending"], "slab_deflection": ["Uz"], "punching": ["ratio"],
+            "soil_pressure": ["pressure"]}
+ALLOWED = {"slab_contours": SHELL_COMPS, "wall_contours": SHELL_COMPS, "strip_forces": STRIP_COMPS,
+           "frame_forces": FRAME_COMPS, "slab_deflection": DISP_COMPS, "punching": ("ratio",),
+           "soil_pressure": ("pressure",)}
+PUNCH_TABLE = "Concrete Slab Design - Punching Shear Data"
 W, H = 520.0, 400.0
 STRIP_TABLE = "Strip Forces"
 
 
 class PlotP(Params):
     software: Software = SOFTWARE
-    plot: Literal["slab_contours", "wall_contours", "strip_forces", "frame_forces"] = Field(description=(
+    plot: Literal["slab_contours", "wall_contours", "strip_forces", "frame_forces", "slab_deflection",
+                  "punching", "soil_pressure"] = Field(description=(
         "slab_contours: horizontal shells (floors / slabs) per level | wall_contours: vertical shells per wall plane "
         "| strip_forces: design-strip force diagrams per level and layer[[S: (ETABS / SAFE only)]] | frame_forces: "
-        "frame P / V / M diagrams per elevation (grid line)"))
-    load_case_or_combo: str = Field(min_length=1, description="the load case or combination to plot (one)")
+        "frame P / V / M diagrams per elevation (grid line) | slab_deflection: contour of the slab joints' "
+        "displacement (Uz, the deformed shape in plan) per level[[EF: | punching: punching shear critical perimeters "
+        "and D/C ratios per level, from the program's slab design (run_design concrete_slab first)]] | soil_pressure: "
+        "contour of the soil pressure under mats / footings on area springs per level (compression negative, as "
+        "the programs; uplift / tension outlined in red)[[EF:, from the program's 'Soil Pressures' table]][[S:, "
+        "derived as area spring stiffness x vertical displacement (SAP2000 has no soil pressure output)]]"))
+    load_case_or_combo: str | None = Field(default=None, min_length=1, description=(
+        "the load case or combination to plot (one); not used by punching (the design combinations govern)"))
     components: list[str] | None = Field(default=None, max_length=8, description=(
         "what to plot, one picture each. Shells: F11 F22 F12 FMax FMin FVM M11 M22 M12 MMax MMin V13 V23 VMax "
         "(forces and moments per length; default M11, M22 for slabs, F22 for walls). Strips: M3 V2 P T M2 V3 "
-        "(default M3). Frames: bending (the in-plane moment, default) P V2 V3 T M2 M3"))
+        "(default M3). Frames: bending (the in-plane moment, default) P V2 V3 T M2 M3. Deflection: Uz (default) Ux "
+        "Uy. Punching: ratio. Soil pressure: pressure"))
     levels: list[str] | None = Field(default=None, max_length=50, description=(
-        "slab_contours / strip_forces: story names or elevations to plot (default: every level, up to max_plots)"))
+        "plans (slab_contours, slab_deflection, strip_forces, punching): story names or elevations to plot (default: every level, up to max_plots)"))
     envelope_value: Literal["absmax", "max", "min"] = Field(default="absmax", description=(
         "combinations / cases with several values per point (envelopes, steps): the larger magnitude (default), "
         "the maximum or the minimum"))
     contour_averaging: Literal["program_default", "joints", "none"] = Field(default="program_default", description=(
         "contours: program_default (ETABS / SAFE: not averaged; SAP2000: averaged at all joints) | joints | none"))
     max_plots: int = Field(default=12, ge=1, le=60, description="pictures at most (levels / planes x components)")
+    grids: bool = Field(default=True, description=(
+        "plans (slab contours, deflection, strips, punching): draw the grid lines with bubbles, the supports and the "
+        "columns, as the programs' plan views (default true)"))
     units: UnitPreset = UNITS
 
     @model_validator(mode="after")
     def _check(self) -> "PlotP":
-        allowed = {"slab_contours": SHELL_COMPS, "wall_contours": SHELL_COMPS, "strip_forces": STRIP_COMPS,
-                   "frame_forces": FRAME_COMPS}[self.plot]
+        if self.plot != "punching" and not self.load_case_or_combo:
+            raise ValueError(f"{self.plot} needs load_case_or_combo")
+        allowed = ALLOWED[self.plot]
         comps = self.components or DEFAULTS[self.plot]
         bad = [c for c in comps if c not in allowed]
         if bad:
@@ -105,7 +127,23 @@ def _wanted(levels: list[str] | None, stories: list[dict[str, Any]], z: float) -
     return False
 
 
+_COLLECT: list | None = None      # export_report: the drawings of a plot_results call, in file order
+
+
+def drawings_for(p: "PlotP") -> tuple[dict[str, Any], list[Any]]:
+    """Run plot_results and also hand back its drawings (reportlab), one per file, for the Word / PDF report."""
+    global _COLLECT
+    _COLLECT = []
+    try:
+        out = plot_results(p)
+        return out, list(_COLLECT)
+    finally:
+        _COLLECT = None
+
+
 def _save(d: Any, stem: str) -> str:
+    if _COLLECT is not None:
+        _COLLECT.append(d)
     from doc_export import drawing_png
     png, _, _ = drawing_png(d)
     folder = safety.output_root() / "plots"
@@ -123,6 +161,26 @@ def _title(d: Any, text: str) -> None:
 def _unit(comp: str, u: dict[str, str], per_length: bool) -> str:
     base = u["force"] + ("" if comp.startswith(("F", "V", "P")) else f"-{u['length']}")
     return f"{base}/{u['length']}" if per_length else base
+
+
+class _Plan:
+    """Model geometry for the plan overlays (grid lines, supports, columns, slab outlines), read once per call."""
+
+    def __init__(self, sap: Any, sw: str, on: bool) -> None:
+        self.sap, self.sw, self.on, self._geo = sap, sw, on, None
+
+    def geo(self) -> dict[str, Any]:
+        if self._geo is None:
+            from grids810 import plan_grids
+            from model_read import read_areas, read_frames, read_points
+            pts = read_points(self.sap, self.sw)
+            coord = {q["name"]: (q["x"], q["y"], q["z"]) for q in pts}
+            self._geo = {"points": pts, "frames": read_frames(self.sap, self.sw, coord),
+                         "areas": read_areas(self.sap, self.sw, coord), "grids": plan_grids(self.sap, self.sw)}
+        return self._geo
+
+    def overlay(self, z: float) -> dict[str, Any] | None:
+        return dg.plan_overlay(self.geo(), z) if self.on else None
 
 
 # --------------------------------------------------------------------------- shells
@@ -156,14 +214,20 @@ def _shell_elements(sap: Any, sw: str, cases: list[str], combos: list[str], comp
     return elems
 
 
-def _contours(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any]) -> None:
+def _contours(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any], plan: "_Plan",
+              disp: dict[str, dict[str, float]] | None = None) -> None:
     comps = p.components
-    elems = _shell_elements(sap, sw, cases, combos, comps, p.envelope_value, out["skipped"])
+    elems = _shell_elements(sap, sw, cases, combos, ["M11"] if disp is not None else comps, p.envelope_value,
+                            out["skipped"])
+    if disp is not None:                       # deflection: the joints' displacements at the element corners
+        for e in elems:
+            e["values"] = {c: [disp.get(n, {}).get(c, float("nan")) for n in e["nodes"]] for c in comps}
+        elems = [e for e in elems if all(x == x for c in comps for x in e["values"][c])]
     stories = _stories(sap)
     groups: dict[Any, list[dict]] = defaultdict(list)
     for e in elems:
         xs, ys, zs = zip(*e["xyz"])
-        if p.plot == "slab_contours":
+        if p.plot in ("slab_contours", "slab_deflection"):
             if max(zs) - min(zs) < 1e-3:
                 z = round(sum(zs) / len(zs), 3)
                 if _wanted(p.levels, stories, z):
@@ -173,10 +237,10 @@ def _contours(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any]
         elif max(ys) - min(ys) < 1e-3 and max(zs) - min(zs) > 1e-3:
             groups[("Y", round(ys[0], 3))].append({**e, "poly": [(x, z) for x, _, z in e["xyz"]]})
     if not groups:
-        out["skipped"].append((p.plot, "no " + ("horizontal shells at the levels asked" if p.plot == "slab_contours"
+        out["skipped"].append((p.plot, "no " + ("horizontal shells at the levels asked" if p.plot != "wall_contours"
                                                 else "vertical shells in an X or Y plane")))
         return
-    if p.plot == "slab_contours":
+    if p.plot != "wall_contours":
         keys = sorted(groups, key=lambda k: -k[1])
     else:
         keys = sorted(groups, key=lambda k: -len(groups[k]))
@@ -193,8 +257,11 @@ def _contours(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any]
             if max((abs(x) for x in raw), default=0.0) < 1e-9:
                 out["skipped"].append((f"{comp} - {where}", f"{comp} is zero there"))
                 continue
-            d, (lo, hi) = dg.shell_contour(els, comp, W, H, averaged=avg, style=style)
-            title = f"{comp} ({_unit(comp, u, True)}) - {where} - {p.load_case_or_combo}"
+            ov = plan.overlay(key[1]) if key[0] == "Z" else None
+            d, (lo, hi) = dg.shell_contour(els, comp, W, H, averaged=True if disp is not None else avg, style=style,
+                                           overlay=ov)
+            unit = u["length"] if disp is not None else _unit(comp, u, True)
+            title = f"{comp} ({unit}) - {where} - {p.load_case_or_combo}"
             _title(d, title)
             out["files"].append({"path": _save(d, f"{sw}_{comp}_{where}_{p.load_case_or_combo}"), "title": title,
                                  "component": comp, "where": where, "elements": len(els),
@@ -258,7 +325,8 @@ def strip_series(df: Any, comp: str, how: str) -> dict[str, list[tuple[float, fl
     return out
 
 
-def strip_diagram(series: dict[str, list[tuple[float, float, float, float]]], comp: str, w: float, h: float):
+def strip_diagram(series: dict[str, list[tuple[float, float, float, float]]], comp: str, w: float, h: float,
+                  overlay: dict[str, Any] | None = None):
     """Plan of the strips (grey centre lines) with each strip's diagram drawn across it: positive to the strip's
     left (blue), negative to its right (red), scaled so the largest value is 6 % of the plan size; the largest and
     smallest value of each strip written at their stations."""
@@ -272,8 +340,10 @@ def strip_diagram(series: dict[str, list[tuple[float, float, float, float]]], co
     size = max(max(xs) - min(xs), max(ys) - min(ys)) or 1.0
     k = 0.06 * size / vmax
     pad = 0.07 * size
-    v = dg._View(allxy + [(min(xs) - pad, min(ys) - pad), (max(xs) + pad, max(ys) + pad)], w, h - 14, margin=14,
-                 y0=12)
+    box = [(min(xs) - pad, min(ys) - pad), (max(xs) + pad, max(ys) + pad)]
+    grid_pts = dg.overlay_points(overlay, allxy)
+    v = dg._View(allxy + box + grid_pts, w, h - 14, margin=14 + dg.overlay_margin(overlay, allxy, w), y0=12)
+    dg.draw_overlay(d, v, overlay, allxy)
     for name, s in series.items():
         if len(s) < 2:
             continue
@@ -316,7 +386,7 @@ def strip_diagram(series: dict[str, list[tuple[float, float, float, float]]], co
     return d, vmax
 
 
-def _strips(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any]) -> None:
+def _strips(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any], plan: "_Plan") -> None:
     import db_edit
     keys = [t["key"] for t in bridge.available_tables(sap)]
     if STRIP_TABLE not in keys:
@@ -357,7 +427,7 @@ def _strips(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any]) 
                 out["skipped"].append((f"{comp} - {where}", f"max_plots {p.max_plots} reached"))
                 continue
             series = strip_series(sub, comp, p.envelope_value)
-            d, vmax = strip_diagram(series, comp, W, H)
+            d, vmax = strip_diagram(series, comp, W, H, plan.overlay(z))
             if not vmax:
                 out["skipped"].append((f"{comp} - {where}", f"{comp} is zero there"))
                 continue
@@ -370,29 +440,243 @@ def _strips(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any]) 
                                  "min": round(min(vals), 6), "max": round(max(vals), 6)})
 
 
+# --------------------------------------------------------------------------- deflection and punching
+
+def _displacements(sap: Any, sw: str, cases, combos, comps: list[str], how: str) -> dict[str, dict[str, float]]:
+    """{point element: {Uz: .., Ux: .., Uy: ..}} from Results.JointDispl (envelopes reduced by how)."""
+    import results as rs
+    df = rs.read_results(sap, sw, "joint_displacements", cases, combos, "envelope", None, None)
+    if df.empty:
+        raise CSIValidationError("No joint displacements for this case / combination.",
+                                 hint="Check that the case ran (get_model_status).")
+    col = {"Ux": "U1", "Uy": "U2", "Uz": "U3"}
+    key = "Element" if "Element" in df.columns else "Joint"
+    out: dict[str, dict[str, float]] = {}
+    for n, g in df.groupby(key, sort=False):
+        out[str(n)] = {c: _pick(g[col[c]].map(_num), how) for c in comps}
+    return out
+
+
+def _punching(p: PlotP, sap: Any, sw: str, out: dict[str, Any], plan: "_Plan") -> None:
+    from design import punching_results
+    rows = [r for r in punching_results(sap, sw) if str(r.get("table", "")).endswith("Punching Shear Data")]
+    if not rows:
+        raise CSIValidationError(f"No punching shear results: the table '{PUNCH_TABLE}' is not available now.",
+                                 hint="Run the slab design first (run_design kind concrete_slab), with columns or "
+                                      "point supports / loads that the program checks for punching.")
+    stories = _stories(sap)
+    geo = plan.geo()
+    zof = {q["name"]: q["z"] for q in geo["points"]}
+    levels: dict[float, list[dict[str, Any]]] = defaultdict(list)
+    # the table is in the model's database units whatever the present units (measured: CSI's kip-in example read
+    # in kN_m gave inches): place each check at its point's API coordinates and scale the perimeter the same way
+    xyz = {q["name"]: (q["x"], q["y"], q["z"]) for q in geo["points"]}
+    scales: list[float] = []
+    for r in rows:
+        pt = str(r.get("Point", "")).split(".")[0]
+        c = xyz.get(pt)
+        if c is None:
+            try:
+                o = api_call("PointObj.GetCoordCartesian", sap.PointObj.GetCoordCartesian, pt, 0.0, 0.0, 0.0)
+                c = xyz[pt] = (float(o[0]), float(o[1]), float(o[2]))
+            except Exception:  # noqa: BLE001
+                c = None
+        tx, ty = _num(r.get("GlobalX")), _num(r.get("GlobalY"))
+        if c is not None and math.hypot(tx, ty) > 1e-9:
+            scales.append(math.hypot(c[0], c[1]) / math.hypot(tx, ty))
+    k = sorted(scales)[len(scales) // 2] if scales else 1.0
+    for r in rows:
+        pt = str(r.get("Point", "")).split(".")[0]
+        c = xyz.get(pt) or (_num(r.get("GlobalX")) * k, _num(r.get("GlobalY")) * k, 0.0)
+        z = round(float(c[2]), 3)
+        per = r.get("Perimeter")
+        if _wanted(p.levels, stories, z):
+            levels[z].append({"x": c[0], "y": c[1], "ratio": r.get("Ratio"),
+                              "perimeter": per * k if isinstance(per, float) else per, "location": r.get("Location"),
+                              "status": r.get("Status"), "point": pt, "combo": r.get("Combo")})
+    if not levels:
+        out["skipped"].append(("punching", "no punching checks at the levels asked"))
+        return
+    for z in sorted(levels, reverse=True):
+        if len(out["files"]) >= p.max_plots:
+            out["skipped"].append((f"punching - {_level_name(stories, z)}", f"max_plots {p.max_plots} reached"))
+            continue
+        where = _level_name(stories, z)
+        slabs = [[(c[0], c[1]) for c in a["coords"]] for a in geo["areas"]
+                 if abs(a["z_max"] - a["z_min"]) < 1e-3 and abs(a["z_min"] - z) < 1e-3]
+        pts = levels[z]
+        d, worst = dg.punching_plan(pts, slabs, W, H, plan.overlay(z))
+        title = f"Punching shear D/C ratios - {where}"
+        _title(d, title)
+        ratios = [float(q["ratio"]) for q in pts if isinstance(q["ratio"], float)]
+        out["files"].append({"path": _save(d, f"{sw}_punching_{where}"), "title": title, "component": "ratio",
+                             "where": where, "points": len(pts), "max": round(max(ratios), 4) if ratios else None,
+                             "over_1": sorted(q["point"] for q in pts if isinstance(q["ratio"], float)
+                                              and q["ratio"] > 1.0),
+                             "checks": [{k: q[k] for k in ("point", "x", "y", "ratio", "location", "status", "combo")}
+                                        for q in pts][:200]})
+
+
+# --------------------------------------------------------------------------- soil pressure
+
+def _soil_from_table(p: PlotP, sap: Any, sw: str, cases, combos) -> list[dict[str, Any]] | None:
+    keys = [t["key"] for t in bridge.available_tables(sap)]
+    if SOIL_TABLE not in keys:
+        return None
+    fields, rows, _, _ = _read_selected(sw, sap, SOIL_TABLE, cases, combos)
+    df = rows_to_dataframe(fields, rows)
+    if df.empty or {"ShellElm", "Joint", "SoilPressure", "GlobalX", "GlobalY"} - set(df.columns):
+        return None
+    if "OutputCase" in df.columns:
+        df = df[df["OutputCase"].astype(str).str.lower() == p.load_case_or_combo.strip().lower()]
+    zc: dict[str, float] = {}
+    elems = []
+    for el, g in df.groupby("ShellElm", sort=False):
+        first = g.drop_duplicates("Joint")
+        nodes = [str(n) for n in first["Joint"]]
+        if len(nodes) < 3:
+            continue
+        if "GlobalZ" in g.columns:
+            z = _num(first["GlobalZ"].iloc[0])
+        else:
+            if nodes[0] not in zc:
+                c = None
+                try:
+                    c = api_call("PointElm.GetCoordCartesian", sap.PointElm.GetCoordCartesian, nodes[0], 0.0, 0.0, 0.0)
+                except Exception:  # noqa: BLE001
+                    pass
+                zc[nodes[0]] = float(c[2]) if c else 0.0
+            z = zc[nodes[0]]
+        by = g.groupby("Joint", sort=False)["SoilPressure"].apply(lambda s_: _pick(s_.map(_num), p.envelope_value))
+        elems.append({"element": str(el), "nodes": nodes,
+                      "xyz": [(_num(x), _num(y), z) for x, y in zip(first["GlobalX"], first["GlobalY"])],
+                      "values": {"pressure": [float(by[n]) for n in first["Joint"]]}, "separated": set()})
+    return elems
+
+
+def _soil_derived(p: PlotP, sap: Any, sw: str, cases, combos, skipped: list) -> list[dict[str, Any]]:
+    """Area spring stiffness x vertical displacement at the element joints (compression negative, as the programs'
+    table). Compression-only springs give 0 where the joint lifts (marked separated), tension-only the reverse."""
+    import results as rs
+    df = rs.read_results(sap, sw, "area_forces", cases, combos, "envelope", None, None)
+    if df.empty:
+        raise CSIValidationError("No shell results for this case / combination.")
+    disp = _displacements(sap, sw, cases, combos, ["Uz"], p.envelope_value)
+    springs: dict[str, tuple[float, int]] = {}
+    for area in df["Area"].unique():
+        o = None
+        try:
+            o = api_call("AreaObj.GetSpring", sap.AreaObj.GetSpring, str(area))
+        except Exception:  # noqa: BLE001
+            pass
+        if not o or int(o[0] or 0) == 0:
+            continue
+        kinds, ks, simple = as_list(o[1]), as_list(o[2]), as_list(o[3])
+        k = sum(float(x) for t, x in zip(kinds, ks) if int(t) == 1)   # simple springs, per unit area
+        if k > 0:
+            springs[str(area)] = (k, int(simple[0]) if simple else 1)
+    if not springs:
+        raise CSIValidationError("No area springs in the model: no soil pressure to plot.",
+                                 hint="Assign area springs (assign_area_properties) to the mat / footing areas.")
+    xyz: dict[str, tuple[float, float, float]] = {}
+    elems = []
+    for el, g in df.groupby("Element", sort=False):
+        area = str(g["Area"].iloc[0])
+        if area not in springs:
+            continue
+        k, kind = springs[area]
+        nodes = [str(n) for n in g.drop_duplicates("PointElm")["PointElm"]]
+        for n in nodes:
+            if n not in xyz:
+                c = api_call("PointElm.GetCoordCartesian", sap.PointElm.GetCoordCartesian, n, 0.0, 0.0, 0.0)
+                xyz[n] = (float(c[0]), float(c[1]), float(c[2]))
+        vals, sep = [], set()
+        for n in nodes:
+            q = k * disp.get(n, {}).get("Uz", 0.0)
+            if kind == 2 and q > 0:
+                q, _ = 0.0, sep.add(n)
+            elif kind == 3 and q < 0:
+                q, _ = 0.0, sep.add(n)
+            vals.append(q)
+        elems.append({"element": str(el), "nodes": nodes, "xyz": [xyz[n] for n in nodes],
+                      "values": {"pressure": vals}, "separated": sep})
+    skipped.append(("soil pressure", "derived: area spring stiffness x Uz at the element joints"))
+    return elems
+
+
+def _soil(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any], plan: "_Plan") -> None:
+    elems = None if sw == "SAP2000" else _soil_from_table(p, sap, sw, cases, combos)
+    out["source"] = f"table '{SOIL_TABLE}'" if elems is not None else "area spring stiffness x Uz"
+    if elems is None:
+        elems = _soil_derived(p, sap, sw, cases, combos, out["skipped"])
+    if not elems:
+        raise CSIValidationError(f"No soil pressures for '{p.load_case_or_combo}'.",
+                                 hint="Mats / footings need area springs and analysis results.")
+    stories = _stories(sap)
+    groups: dict[float, list[dict]] = defaultdict(list)
+    for e in elems:
+        zs = [c[2] for c in e["xyz"]]
+        z = round(sum(zs) / len(zs), 3)
+        if max(zs) - min(zs) < 1e-3 and _wanted(p.levels, stories, z):
+            groups[z].append(e)
+    style = "sap" if sw == "SAP2000" else "etabs"
+    avg = {"program_default": None, "joints": True, "none": False}[p.contour_averaging]
+    pu = f"{u['force']}/{u['length']}2"
+    for z in sorted(groups, reverse=True):
+        where = _level_name(stories, z)
+        if len(out["files"]) >= p.max_plots:
+            out["skipped"].append((f"soil pressure - {where}", f"max_plots {p.max_plots} reached"))
+            continue
+        els = [{"poly": [(x, y) for x, y, _ in e["xyz"]], "nodes": e["nodes"], "vals": e["values"]["pressure"]}
+               for e in groups[z]]
+        uplift = [e for e in groups[z] if e["separated"] or any(x > 1e-9 for x in e["values"]["pressure"])]
+        ov = plan.overlay(z) or {}
+        ov = {**ov, "flag_polys": [[(x, y) for x, y, _ in e["xyz"]] for e in uplift]}
+        d, (lo, hi) = dg.shell_contour(els, "Soil", W, H, averaged=avg, style=style, overlay=ov)
+        title = f"Soil pressure ({pu}) - {where} - {p.load_case_or_combo}"
+        _title(d, title)
+        raw = [x for e in els for x in e["vals"]]
+        out["files"].append({"path": _save(d, f"{sw}_soil_{where}_{p.load_case_or_combo}"), "title": title,
+                             "component": "pressure", "where": where, "elements": len(els),
+                             "min": round(min(raw), 6), "max": round(max(raw), 6),
+                             "max_compression": round(-min(min(raw), 0.0), 6),
+                             "uplift_elements": len(uplift),
+                             "uplift_note": ("tension (positive) or separated joints in the red-outlined elements"
+                                             if uplift else "none: the whole footprint is in compression")})
+
+
 # --------------------------------------------------------------------------- action
 
 @action("plot_results", "Pictures (PNG files) of the results for one load case or combination, drawn from the "
         "program's own results with its contour colours: slab contours per level and wall contours per plane "
         "(shell F11 ... V23, e.g. M11 / M22 moments, V13 / V23 shears, F11 / F22 axial), [[EF:design strip force "
-        "diagrams (M3, V2, P) per level, ]]frame axial / shear / moment diagrams per elevation. The CSI API cannot "
+        "diagrams (M3, V2, P) per level, punching shear D/C ratios per level, ]]frame axial / shear / moment diagrams per "
+        "elevation, slab deflection contours and soil pressure (mats / footings on area springs, uplift flagged) per level; plans with grid lines, supports and columns. The CSI API cannot "
         "export the program's own displays, so these are drawn by the MCP. Answers with the file paths, the value "
         "range of each picture and what was skipped.", "Results", "read", PlotP, long_running=True,
-        options={"plot": {"strip_forces": "EF"}})
+        options={"plot": {"strip_forces": "EF", "punching": "EF"}})
 def plot_results(p: PlotP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
-    cases, combos = _selection(sap, [p.load_case_or_combo])
+    cases, combos = _selection(sap, [p.load_case_or_combo]) if p.plot != "punching" else ([], [])
     out: dict[str, Any] = {"software": p.software, "plot": p.plot, "load_case_or_combo": p.load_case_or_combo,
                            "components": p.components, "envelope_value": p.envelope_value,
                            "units": describe_units(p.units), "files": [], "skipped": []}
     u = describe_units(p.units)
     with bridge.units_scope(sap, p.units):
+        plan = _Plan(sap, p.software, p.grids)
         if p.plot in ("slab_contours", "wall_contours"):
-            _contours(p, sap, p.software, cases, combos, u, out)
+            _contours(p, sap, p.software, cases, combos, u, out, plan)
+        elif p.plot == "slab_deflection":
+            disp = _displacements(sap, p.software, cases, combos, p.components, p.envelope_value)
+            _contours(p, sap, p.software, cases, combos, u, out, plan, disp)
         elif p.plot == "frame_forces":
             _frames(p, sap, p.software, u, out)
+        elif p.plot == "punching":
+            _punching(p, sap, p.software, out, plan)
+        elif p.plot == "soil_pressure":
+            _soil(p, sap, p.software, cases, combos, u, out, plan)
         else:
-            _strips(p, sap, p.software, cases, combos, u, out)
+            _strips(p, sap, p.software, cases, combos, u, out, plan)
     out["folder"] = str(safety.output_root() / "plots")
     out["note"] = ("Drawn by the MCP from the program's results (the API cannot export the program's own display). "
                    "Values per unit length for shells.")

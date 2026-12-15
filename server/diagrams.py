@@ -306,16 +306,36 @@ def _grids(d, v: _View, grids: dict[str, dict[str, float]], xy: list[tuple[float
     if not grids:
         return
     (xlo, xhi), (ylo, yhi) = _span(xy, 0), _span(xy, 1)
-    for gid, x in grids.get("x", {}).items():
-        (a, b), (_, c) = v(x, ylo), v(x, yhi)
+
+    def rows_for(items: list[tuple[str, float]]) -> list[tuple[str, float, int]]:
+        # close lines (e.g. column faces next to grid lines): bubbles stagger over up to 3 rows, then are left out
+        out, last = [], [-1e9, -1e9, -1e9]
+        for gid, pos in sorted(items, key=lambda t: t[1]):
+            for r_ in range(3):
+                if pos - last[r_] >= 11:
+                    last[r_] = pos
+                    out.append((gid, pos, r_))
+                    break
+            else:
+                out.append((gid, pos, -1))
+        return out
+
+    xs = [(g, v(x, ylo)[0]) for g, x in grids.get("x", {}).items()]
+    for gid, a, r_ in rows_for(xs):
+        x = grids["x"][gid]
+        (_, b), (_, c) = v(x, ylo), v(x, yhi)
         d.add(Line(a, b - 8, a, c + 8, strokeColor=_c("#c8c8c8"), strokeWidth=0.3, strokeDashArray=[3, 2]))
-        d.add(Circle(a, c + 13, 5, strokeColor=_c(GREY), strokeWidth=0.4, fillColor=None))
-        _text(d, a, c + 11, gid, 5.5, DARK)
-    for gid, y in grids.get("y", {}).items():
-        (a, b), (c, _) = v(xlo, y), v(xhi, y)
+        if r_ >= 0:
+            d.add(Circle(a, c + 13 + 11 * r_, 5, strokeColor=_c(GREY), strokeWidth=0.4, fillColor=None))
+            _text(d, a, c + 11 + 11 * r_, gid, 5.5, DARK)
+    ys = [(g, v(xlo, y)[1]) for g, y in grids.get("y", {}).items()]
+    for gid, b, r_ in rows_for(ys):
+        y = grids["y"][gid]
+        (a, _), (c, _) = v(xlo, y), v(xhi, y)
         d.add(Line(a - 8, b, c + 8, b, strokeColor=_c("#c8c8c8"), strokeWidth=0.3, strokeDashArray=[3, 2]))
-        d.add(Circle(a - 13, b, 5, strokeColor=_c(GREY), strokeWidth=0.4, fillColor=None))
-        _text(d, a - 13, b - 2, gid, 5.5, DARK)
+        if r_ >= 0:
+            d.add(Circle(a - 13 - 11 * r_, b, 5, strokeColor=_c(GREY), strokeWidth=0.4, fillColor=None))
+            _text(d, a - 13 - 11 * r_, b - 2, gid, 5.5, DARK)
 
 
 # =========================================================================== R3: result diagrams
@@ -678,14 +698,82 @@ def _iso_bands(tri, bounds: list[float]):
             yield i, poly
 
 
+# --------------------------------------------------------------------------- plan overlay (grids, supports, columns)
+
+def plan_overlay(geo: dict[str, Any], z: float, grids: dict[str, dict[str, float]] | None = None) -> dict[str, Any]:
+    """What the programs draw over a plan at level z: grid lines (grids, or geo['grids']: {'x': {id: X}, 'y': {id: Y}}
+    in global coordinates), restrained joints at z (supports) and vertical frames that end at z (columns)."""
+    sup = [(p["x"], p["y"], p["restraint"]) for p in geo.get("points") or []
+           if p.get("restraint") and abs(p["z"] - z) < TOL]
+    cols = []
+    for f in geo.get("frames") or []:
+        if f.get("orientation") == "vertical" and (abs(f["z1"] - z) < TOL or abs(f["z2"] - z) < TOL):
+            cols.append((f["x1"], f["y1"]))
+    return {"grids": grids if grids is not None else (geo.get("grids") or {}), "supports": sup,
+            "columns": list(dict.fromkeys(cols))}
+
+
+def overlay_points(overlay: dict[str, Any] | None, xy: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Points the view must take in so that the grid lines (and their bubbles) fit."""
+    g = (overlay or {}).get("grids") or {}
+    if not (g.get("x") or g.get("y")) or not xy:
+        return []
+    (xlo, xhi), (ylo, yhi) = _span(xy, 0), _span(xy, 1)
+    xs = list(g.get("x", {}).values()) + [xlo, xhi]
+    ys = list(g.get("y", {}).values()) + [ylo, yhi]
+    return [(min(xs), min(ys)), (max(xs), max(ys))]
+
+
+def overlay_margin(overlay: dict[str, Any] | None, xy: list[tuple[float, float]], w: float) -> float:
+    """Extra margin (points) for the grid bubbles: one row, more where close lines stagger them (as _grids)."""
+    pts = overlay_points(overlay, xy)
+    if not pts:
+        return 0.0
+    g = overlay["grids"]
+    span = max(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) or 1.0
+    k = (w - 60) / span
+    rows = 1
+    for axis in ("x", "y"):
+        vals = sorted(g.get(axis, {}).values())
+        last = [-1e9, -1e9, -1e9]
+        for x in vals:
+            pos = x * k
+            for r_ in range(3):
+                if pos - last[r_] >= 11:
+                    last[r_] = pos
+                    rows = max(rows, r_ + 1)
+                    break
+    return 14.0 + 11.0 * (rows - 1)
+
+
+def draw_overlay(d, v: "_View", overlay: dict[str, Any] | None, xy: list[tuple[float, float]]) -> None:
+    from reportlab.graphics.shapes import Polygon, Rect
+    if not overlay:
+        return
+    g = overlay.get("grids") or {}
+    if g.get("x") or g.get("y"):
+        xs = list(g.get("x", {}).values()) + [p[0] for p in xy]
+        ys = list(g.get("y", {}).values()) + [p[1] for p in xy]
+        _grids(d, v, g, [(min(xs), min(ys)), (max(xs), max(ys))])
+    for x, y in overlay.get("columns") or []:
+        a, b = v(x, y)
+        d.add(Rect(a - 2.2, b - 2.2, 4.4, 4.4, fillColor=_c("#5a5a5a"), strokeColor=_c(DARK), strokeWidth=0.4))
+    for x, y, kind in overlay.get("supports") or []:
+        _support(d, *v(x, y), kind)
+    for poly in overlay.get("flag_polys") or []:    # e.g. uplift: elements outlined in red
+        d.add(Polygon([c for p_ in poly for c in v(*p_)], fillColor=None, strokeColor=_c(NEG), strokeWidth=0.9))
+
+
+
 def shell_contour(elements: list[dict[str, Any]], comp: str, w: float, h: float, averaged: bool | None = None,
-                  style: str = "sap"):
+                  style: str = "sap", overlay: dict[str, Any] | None = None):
     """Contour of a shell component over one plane: elements = [{'poly': [(u, v)...], 'nodes': [...],
     'vals': [corner values]}], interpolated over each element and coloured in bands as the program shows it.
     style 'sap' = SAP2000 (values averaged at the joints, bands between round values from max to min, blue = most
     positive ... purple = most negative, vertical bar at the right); 'etabs' = ETABS / SAFE (no averaging, a scale
     horizontal bar at the bottom). Both: 15 bands of a round step from just below the minimum, CSI's colours.
-    averaged None = the program's default."""
+    averaged None = the program's default. overlay (plan_overlay): grid lines with bubbles, supports and columns
+    drawn over the contour, as in the programs' plan views."""
     from reportlab.graphics.shapes import Polygon, Rect
     if not elements:
         return _drawing(w, h), (0.0, 0.0)
@@ -706,10 +794,13 @@ def shell_contour(elements: list[dict[str, Any]], comp: str, w: float, h: float,
                 at["min"] = p_
     edges = csi_bounds(lo, hi, style)
     cols = [_c(x) for x in CSI15]
+    fit = [p for e in elements for p in e["poly"]]
+    grid_pts = overlay_points(overlay, fit)
+    extra = overlay_margin(overlay, fit, w)     # room for the bubbles
     if etabs:
-        v = _View([p for e in elements for p in e["poly"]], w - 4, h - 34, margin=16, y0=30)
+        v = _View(fit + grid_pts, w - 4, h - 34, margin=16 + extra, y0=30)
     else:
-        v = _View([p for e in elements for p in e["poly"]], w - 46, h - 4, margin=18)
+        v = _View(fit + grid_pts, w - 46, h - 4, margin=18 + extra)
     d = _drawing(w, h)
     # exact iso-bands: each element in linear triangles, each triangle clipped at the band boundaries, so the band
     # edges run straight and continuous across the elements as in the programs' displays
@@ -723,6 +814,7 @@ def shell_contour(elements: list[dict[str, Any]], comp: str, w: float, h: float,
         if len(elements) <= 800:            # mesh lines; left out on very fine meshes, where they would hide the colours
             d.add(Polygon([c for p in e["poly"] for c in v(*p)], fillColor=None, strokeColor=_c("#3a3a3a"),
                           strokeWidth=0.15))
+    draw_overlay(d, v, overlay, fit)
     n = len(cols)
     labels = edges[1:-1]                    # the programs label the inner boundaries
 
@@ -878,3 +970,50 @@ def ratio_histogram(ratios: dict[str, float], w: float, h: float):
         _text(d, x0 + i * bw + bw / 2, y0 - 10, lab, 5.5, DARK)
     _text(d, (x0 + x1) / 2, 6, "members per D/C band", 6, DARK)
     return d
+
+
+PUNCH_SIDES = {"interior": 4, "edge": 3, "corner": 2}
+
+
+def punching_plan(points: list[dict[str, Any]], slabs: list[list[tuple[float, float]]], w: float, h: float,
+                  overlay: dict[str, Any] | None = None):
+    """Punching shear checks in plan, as the programs' punching display: the slab (grey), and at each checked point
+    its critical perimeter and D/C ratio (red above 1.0). points = [{'x', 'y', 'ratio', 'perimeter', 'location',
+    'status'}]. The perimeter is drawn as a square of the program's perimeter length (4 sides inside the slab,
+    3 at an edge, 2 at a corner), cut at the slab's outline; the API gives its length, not its shape."""
+    from reportlab.graphics.shapes import Polygon, Rect
+    d = _drawing(w, h)
+    xy = [p for poly in slabs for p in poly] + [(q["x"], q["y"]) for q in points]
+    if not xy:
+        return d, 0.0
+    grid_pts = overlay_points(overlay, xy)
+    v = _View(xy + grid_pts, w - 4, h - 24, margin=16 + overlay_margin(overlay, xy, w), y0=18)
+    for poly in slabs:
+        d.add(Polygon([c for p_ in poly for c in v(*p_)], fillColor=_c("#ececec"), strokeColor=_c(GREY),
+                      strokeWidth=0.3))
+    draw_overlay(d, v, overlay, xy)
+    (xlo, xhi), (ylo, yhi) = _span([p for poly in slabs for p in poly] or xy, 0), \
+        _span([p for poly in slabs for p in poly] or xy, 1)
+    worst = 0.0
+    for q in points:
+        r = q.get("ratio")
+        r = float(r) if isinstance(r, (int, float)) and r == r else None
+        bad = (r is not None and r > 1.0) or str(q.get("status", "")).lower().startswith(("fail", "n/c"))
+        col = _c(NEG if bad else SUPPORT)
+        per = q.get("perimeter")
+        if isinstance(per, (int, float)) and per > 0:
+            half = per / PUNCH_SIDES.get(str(q.get("location", "")).lower(), 4) / 2
+            x0, x1 = max(q["x"] - half, xlo), min(q["x"] + half, xhi)
+            y0, y1 = max(q["y"] - half, ylo), min(q["y"] + half, yhi)
+            (a, b), (c_, e) = v(x0, y0), v(x1, y1)
+            d.add(Rect(a, b, c_ - a, e - b, fillColor=None, strokeColor=col, strokeWidth=0.8))
+            top = e
+        else:
+            top = v(q["x"], q["y"])[1] + 3
+        a = v(q["x"], q["y"])[0]
+        txt = f"{r:.3f}" if r is not None else str(q.get("status") or "?")
+        d.add(Rect(a - 9, top + 1.2, 18, 6.6, fillColor=_c("#ffffff"), strokeColor=None))
+        _text(d, a, top + 2.5, txt, 5.5, NEG if bad else DARK)
+        worst = max(worst, r or 0.0)
+    _legend(d, w, [(SUPPORT, "critical perimeter, D/C <= 1.0"), (NEG, "D/C > 1.0 or failed")])
+    return d, worst

@@ -50,3 +50,28 @@ def test_pick():
     assert plots._pick([1.0, -3.0, 2.0], "absmax") == -3.0
     assert plots._pick([1.0, -3.0, 2.0], "max") == 2.0
     assert plots._pick([1.0, -3.0, 2.0], "min") == -3.0
+
+
+def test_grid_overlay_and_punching_plan_draw():
+    import diagrams as dg
+    geo = {"points": [{"name": "1", "x": 0.0, "y": 0.0, "z": 0.0, "restraint": "pinned"},
+                      {"name": "2", "x": 6.0, "y": 0.0, "z": 0.0, "restraint": ""}],
+           "frames": [], "areas": []}
+    ov = dg.plan_overlay(geo, 0.0, {"x": {"A": 0.0, "A'": 0.05, "B": 6.0}, "y": {"1": 0.0, "2": 6.0}})
+    assert ov["supports"] == [(0.0, 0.0, "pinned")]
+    assert dg.overlay_margin(ov, [(0, 0), (6, 6)], 700) > 14        # A and A' stagger
+    els = [{"poly": [(0, 0), (6, 0), (6, 6), (0, 6)], "nodes": ["1", "2", "3", "4"], "vals": [1.0, -2.0, 3.0, 0.5]}]
+    d, (lo, hi) = dg.shell_contour(els, "Soil", 700, 500, overlay={**ov, "flag_polys": [els[0]["poly"]]})
+    assert (lo, hi) == (-2.0, 3.0)
+    pts = [{"x": 0.0, "y": 0.0, "ratio": 1.2, "perimeter": 2.0, "location": "Corner", "status": "OK", "point": "1"},
+           {"x": 6.0, "y": 0.0, "ratio": 0.8, "perimeter": 3.0, "location": "Edge", "status": "OK", "point": "2"}]
+    d, worst = dg.punching_plan(pts, [[(0, 0), (6, 0), (6, 6), (0, 6)]], 700, 500, ov)
+    assert worst == pytest.approx(1.2)
+
+
+def test_new_plot_kinds_validate():
+    with pytest.raises(ValueError):
+        plots.PlotP(software="ETABS", plot="soil_pressure")             # needs a case
+    assert plots.PlotP(software="SAFE", plot="punching").load_case_or_combo is None
+    with pytest.raises(ValueError):
+        plots.PlotP(software="ETABS", plot="soil_pressure", load_case_or_combo="Q", components=["M11"])

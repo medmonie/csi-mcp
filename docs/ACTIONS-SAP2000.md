@@ -219,17 +219,18 @@ Diagnostics from the solver's log next to the model (<model>.LOG / .OUT): stabil
 
 ### `plot_results`
 
-Pictures (PNG files) of the results for one load case or combination, drawn from the program's own results with its contour colours: slab contours per level and wall contours per plane (shell F11 ... V23, e.g. M11 / M22 moments, V13 / V23 shears, F11 / F22 axial), frame axial / shear / moment diagrams per elevation. The CSI API cannot export the program's own displays, so these are drawn by the MCP. Answers with the file paths, the value range of each picture and what was skipped.
+Pictures (PNG files) of the results for one load case or combination, drawn from the program's own results with its contour colours: slab contours per level and wall contours per plane (shell F11 ... V23, e.g. M11 / M22 moments, V13 / V23 shears, F11 / F22 axial), frame axial / shear / moment diagrams per elevation, slab deflection contours and soil pressure (mats / footings on area springs, uplift flagged) per level; plans with grid lines, supports and columns. The CSI API cannot export the program's own displays, so these are drawn by the MCP. Answers with the file paths, the value range of each picture and what was skipped.
 
 | parameter | required | default | description |
 |---|---|---|---|
-| `plot` | yes |  | slab_contours: horizontal shells (floors / slabs) per level \| wall_contours: vertical shells per wall plane \| strip_forces: design-strip force diagrams per level and layer(ETABS / SAFE only) \| frame_forces: frame P / V / M diagrams per elevation (grid line) (one of: slab_contours, wall_contours, frame_forces) |
-| `load_case_or_combo` | yes |  | the load case or combination to plot (one) |
-| `components` |  | `None` | what to plot, one picture each. Shells: F11 F22 F12 FMax FMin FVM M11 M22 M12 MMax MMin V13 V23 VMax (forces and moments per length; default M11, M22 for slabs, F22 for walls). Strips: M3 V2 P T M2 V3 (default M3). Frames: bending (the in-plane moment, default) P V2 V3 T M2 M3 |
-| `levels` |  | `None` | slab_contours / strip_forces: story names or elevations to plot (default: every level, up to max_plots) |
+| `plot` | yes |  | slab_contours: horizontal shells (floors / slabs) per level \| wall_contours: vertical shells per wall plane \| strip_forces: design-strip force diagrams per level and layer(ETABS / SAFE only) \| frame_forces: frame P / V / M diagrams per elevation (grid line) \| slab_deflection: contour of the slab joints' displacement (Uz, the deformed shape in plan) per level \| soil_pressure: contour of the soil pressure under mats / footings on area springs per level (compression negative, as the programs; uplift / tension outlined in red), derived as area spring stiffness x vertical displacement (SAP2000 has no soil pressure output) (one of: slab_contours, wall_contours, frame_forces, slab_deflection, soil_pressure) |
+| `load_case_or_combo` |  | `None` | the load case or combination to plot (one); not used by punching (the design combinations govern) |
+| `components` |  | `None` | what to plot, one picture each. Shells: F11 F22 F12 FMax FMin FVM M11 M22 M12 MMax MMin V13 V23 VMax (forces and moments per length; default M11, M22 for slabs, F22 for walls). Strips: M3 V2 P T M2 V3 (default M3). Frames: bending (the in-plane moment, default) P V2 V3 T M2 M3. Deflection: Uz (default) Ux Uy. Punching: ratio. Soil pressure: pressure |
+| `levels` |  | `None` | plans (slab_contours, slab_deflection, strip_forces, punching): story names or elevations to plot (default: every level, up to max_plots) |
 | `envelope_value` |  | `absmax` | combinations / cases with several values per point (envelopes, steps): the larger magnitude (default), the maximum or the minimum (one of: absmax, max, min) |
 | `contour_averaging` |  | `program_default` | contours: program_default (ETABS / SAFE: not averaged; SAP2000: averaged at all joints) \| joints \| none (one of: program_default, joints, none) |
 | `max_plots` |  | `12` | pictures at most (levels / planes x components) |
+| `grids` |  | `True` | plans (slab contours, deflection, strips, punching): draw the grid lines with bubbles, the supports and the columns, as the programs' plan views (default true) |
 | `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
 
 ### `get_design_settings`
@@ -297,7 +298,7 @@ Report of the model and its results built from the program's data, as PDF, Word 
 | `format` |  | `pdf` | pdf (default) \| docx (Word) \| rtf (Word / any word processor) - the same content in each (one of: pdf, docx, rtf) |
 | `output_path` |  | `None` | full path of the file (.pdf / .docx / .rtf as format); default: Documents\CsiMcp\reports\<model>_<date-time>.<format> |
 | `overwrite` |  | `False` | replace an existing file at output_path |
-| `sections` |  | `None` | cover \| model \| diagrams \| definitions \| tables \| results \| result_diagrams \| design; default: all (tables only when table_keys are given; results and result diagrams only when the model has results; design for every design kind that has design results) (one of: cover, model, diagrams, definitions, tables, results, result_diagrams, design) |
+| `sections` |  | `None` | cover \| model \| diagrams \| definitions \| tables \| results \| result_diagrams \| plots \| design; default: all (tables only when table_keys are given, plots only when plots are given; results and result diagrams only when the model has results; design for every design kind that has design results) (one of: cover, model, diagrams, definitions, tables, results, result_diagrams, plots, design) |
 | `design_kinds` |  | `None` | design section: steel_frame \| concrete_frame; default every kind with design results (one of: steel_frame, concrete_frame) |
 | `result_case` |  | `None` | case or combination for the result diagrams; default the first combination, else the first linear static case |
 | `result_diagrams` |  | `None` | deformed \| reactions \| frame_forces (per elevation) \| shell_contours (per level); default all (one of: deformed, reactions, frame_forces, shell_contours) |
@@ -308,6 +309,7 @@ Report of the model and its results built from the program's data, as PDF, Word 
 | `diagrams` |  | `None` | views in the diagrams section: overview (3-D) \| plans (per story / level) \| elevations (per grid line) \| loads (per load pattern); default all (one of: overview, plans, elevations, loads) |
 | `diagram_patterns` |  | `None` | load patterns to draw; default every pattern that has loads assigned (up to 20) |
 | `max_plans` |  | `12` | most plans / elevations drawn, the busiest first (default 12 each) |
+| `plots` |  | `None` | plot_results pictures to put in the report (plots section), each {plot, load_case_or_combo, components, levels}: slab / wall contours, strip forces, frame forces, slab deflection, punching, soil pressure - the same pictures plot_results draws, with grid lines and supports Fields: `plot` a plot_results picture kind (see plot_results) (one of: slab_contours, wall_contours, strip_forces, frame_forces, slab_deflection, punching, soil_pressure); `load_case_or_combo?` case or combination (not for punching); `components?` as plot_results components; `levels?` as plot_results levels |
 | `table_keys` |  | `None` | database tables to include (exact keys from list_available_tables) |
 | `load_cases_or_combos` |  | `None` | cases / combinations for tables and results; default all |
 | `max_rows_per_table` |  | `200` | rows per table in the PDF (default 200); longer tables also go in full to a CSV next to the PDF |
