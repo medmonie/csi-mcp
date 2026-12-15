@@ -587,14 +587,14 @@ def frame_diagram(geo: dict[str, Any], forces: dict[str, list[tuple[float, dict[
 CSI15 = ["#90008f", "#c0001f", "#f80000", "#f02010", "#f04000", "#f86808", "#f8a808", "#f8f810", "#38f808", "#00f800",
          "#00f040", "#00f8f8", "#0068f0", "#0020f0", "#0000f0"]
 SAP_STEPS = (1, 1.2, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8)
-ETABS_STEPS = (1, 2, 2.5, 4, 5)
+ETABS_STEPS = (1, 1.2, 2, 2.5, 4, 5)
 
 
 def csi_bounds(lo: float, hi: float, style: str = "sap", n: int = 15) -> list[float]:
     """Band boundaries as the programs make them: n equal bands of a round step starting at the multiple of the
     step just below the minimum, the smallest step that reaches the maximum. Ascending, n + 1 values. Measured:
     SAP2000 M11 -33.70 / 16.44 -> -35 ... 17.5 by 3.5; ETABS M11 -31.57 / 16.58 -> -32 ... 28 by 4, ETABS F22
-    -> -220 ... 80 by 20."""
+    -> -220 ... 80 by 20; ETABS / SAFE 24 and SAP2000 27.1 M11 -127.20 / 36.09 -> -132 ... 48 by 12 (15 Dec 2026)."""
     if hi - lo < 1e-12:
         d = max(abs(hi) * 0.01, 1e-6)
         lo, hi = lo - d, hi + d
@@ -697,6 +697,13 @@ def shell_contour(elements: list[dict[str, Any]], comp: str, w: float, h: float,
         e["use"] = [avg[n] for n in e["nodes"]] if avg else e["vals"]
     vals = [x for e in elements for x in e["use"]]
     lo, hi = min(vals), max(vals)
+    at = {}                                 # where the extremes are, as the programs' status line gives them
+    for e in elements:
+        for p_, x in zip(e["poly"], e["use"]):
+            if x == hi and "max" not in at:
+                at["max"] = p_
+            if x == lo and "min" not in at:
+                at["min"] = p_
     edges = csi_bounds(lo, hi, style)
     cols = [_c(x) for x in CSI15]
     if etabs:
@@ -718,6 +725,11 @@ def shell_contour(elements: list[dict[str, Any]], comp: str, w: float, h: float,
                           strokeWidth=0.15))
     n = len(cols)
     labels = edges[1:-1]                    # the programs label the inner boundaries
+
+    def _pt(q):
+        return ", ".join(f"{c:.4g}" for c in q) if q else "?"
+    status = f"Max = {hi:.3f} at [{_pt(at.get('max'))}];  Min = {lo:.3f} at [{_pt(at.get('min'))}]"
+    _text(d, 4, 20 if etabs else 4, status, 5, DARK, "start")
     if etabs:
         bw = min(w - 60, 26 * n)
         bx, by = (w - bw) / 2, 10

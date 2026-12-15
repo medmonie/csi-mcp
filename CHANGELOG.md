@@ -18,6 +18,10 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
   SAFE 24); the answer says added_by.
 - set_load_case_options: sign_method (unsigned | dominant_mode | governing_sign_group | user_mode) and
   sign_user_mode for response-spectrum cases (ETABS 24).
+- plot_results compared with the programs' own displays on a continuous slab (tests/live_slab_compare.py, 15 Dec
+  2026): values identical in ETABS, SAP2000 and SAFE; ETABS / SAFE legend step 12 added (it was drawn with 20, so
+  the colours did not match the program's); each contour now carries the program's status line, Max / Min and
+  where they are.
 - MAT_TYPES: 9 = Soil. Stale units arguments removed from live_86 / live_88 / live_811.
 
 ## 0.35.0 - 2026-12-08
