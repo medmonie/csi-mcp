@@ -43,21 +43,24 @@ from modelling import _start_edit
 from objects import MAX, _EditNoUnitsP, _EditP
 
 COLL = {"point": "PointObj", "frame": "FrameObj", "area": "AreaObj", "link": "LinkObj", "tendon": "TendonObj",
-        "cable": "CableObj", "solid": "SolidObj"}
+        "cable": "CableObj", "solid": "SolidObj", "design_strip": "DesignConcreteSlab.DesignStrip"}
 RENAME = {"point": "PointObj.ChangeName", "frame": "FrameObj.ChangeName", "area": "AreaObj.ChangeName",
           "link": "LinkObj.ChangeName", "tendon": "TendonObj.ChangeName", "cable": "CableObj.ChangeName",
-          "solid": "SolidObj.ChangeName"}
+          "solid": "SolidObj.ChangeName", "design_strip": "DesignConcreteSlab.DesignStrip.ChangeName"}
 SET_GUID = {"point": "PointObj.SetGUID", "frame": "FrameObj.SetGUID", "area": "AreaObj.SetGUID",
             "link": "LinkObj.SetGUID", "tendon": "TendonObj.SetGUID", "cable": "CableObj.SetGUID",
-            "solid": "SolidObj.SetGUID"}
+            "solid": "SolidObj.SetGUID", "design_strip": "DesignConcreteSlab.DesignStrip.SetGUID"}
 GET_GUID = {"point": "PointObj.GetGUID", "frame": "FrameObj.GetGUID", "area": "AreaObj.GetGUID",
             "link": "LinkObj.GetGUID", "tendon": "TendonObj.GetGUID", "cable": "CableObj.GetGUID",
-            "solid": "SolidObj.GetGUID"}
+            "solid": "SolidObj.GetGUID", "design_strip": "DesignConcreteSlab.DesignStrip.GetGUID"}
 SELECT = {"link": "LinkObj.SetSelected", "tendon": "TendonObj.SetSelected", "cable": "CableObj.SetSelected",
           "solid": "SolidObj.SetSelected", "area": "AreaObj.SetSelected", "point": "PointObj.SetSelected",
           "frame": "FrameObj.SetSelected"}
 # object type -> program letters (tendon GUID is SAP2000 only in the type libraries)
-KINDS = {"point": "ESF", "frame": "ESF", "area": "ESF", "link": "ESF", "tendon": "ESF", "cable": "S", "solid": "S"}
+# design strips (ETABS / SAFE, coverage plan phase 5): rename and GUID; a GUID must be in GUID form or '' (a
+# text such as 'abc' answers return code 1 - measured on ETABS 24 / SAFE 24)
+KINDS = {"point": "ESF", "frame": "ESF", "area": "ESF", "link": "ESF", "tendon": "ESF", "cable": "S", "solid": "S",
+         "design_strip": "EF"}
 LETTER = {"ETABS": "E", "SAP2000": "S", "SAFE": "F"}
 
 
@@ -79,8 +82,8 @@ class IdentityP(_EditNoUnitsP):
     operation: Literal["rename", "set_guid", "select", "select_edges"] = Field(description=(
         "rename | set_guid | select (links, tendons[[S:, cables, solids]] and others by name)[[S: | select_edges "
         "(area edges, e.g. before edit_mesh_objects add_edge_points)]]"))
-    object_type: Literal["point", "frame", "area", "link", "tendon", "cable", "solid"] = Field(description=(
-        "point | frame | area | link | tendon[[S: | cable | solid]]"))
+    object_type: Literal["point", "frame", "area", "link", "tendon", "cable", "solid", "design_strip"] = Field(
+        description="point | frame | area | link | tendon[[S: | cable | solid]][[EF: | design_strip (rename, GUID)]]")
     items: list[Ident] = Field(min_length=1, max_length=MAX, description="objects with their new name / GUID / edge")
     deselect: bool = Field(default=False, description="select / select_edges: deselect instead")
 
@@ -90,6 +93,8 @@ class IdentityP(_EditNoUnitsP):
         miss = [i.name for i in self.items if need and getattr(i, need) is None]
         if miss:
             raise ValueError(f"{self.operation} needs {need} for {miss[:10]}")
+        if self.object_type == "design_strip" and self.operation not in ("rename", "set_guid"):
+            raise ValueError("design strips take rename and set_guid")
         if self.operation == "select_edges" and self.object_type != "area":
             raise ValueError("select_edges applies to areas")
         if self.operation == "rename":
@@ -99,16 +104,21 @@ class IdentityP(_EditNoUnitsP):
         return self
 
 
+def _strips(sap: Any) -> list[str]:
+    g = _try(sap, "DesignConcreteSlab.DesignStrip.GetNameList")
+    return [str(x) for x in as_list(g[1])] if g else []
+
+
 @action("edit_object_identity", "Rename objects, set their GUID (blank = a new one), or select links, tendons[[S:, "
         "cables, solids or area edges]] by name.", "Objects", "edit", IdentityP,
-        options={"object_type": {"cable": "S", "solid": "S"}, "operation": {"select_edges": "S"}})
+        options={"object_type": {"cable": "S", "solid": "S", "design_strip": "EF"}, "operation": {"select_edges": "S"}})
 def edit_object_identity(p: IdentityP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     letter = LETTER.get(bridge.connection(p.software).software, "")
     if letter not in KINDS[p.object_type]:
         raise CSIValidationError(f"{p.object_type} objects are not in {p.software}.")
     coll = COLL[p.object_type]
-    have = set(_names(sap, coll))
+    have = set(_strips(sap) if p.object_type == "design_strip" else _names(sap, coll))
     miss = sorted({i.name for i in p.items} - have)
     if miss:
         raise CSIValidationError(f"Not in the model ({p.object_type}s): {miss[:20]}.")
@@ -139,7 +149,7 @@ def edit_object_identity(p: IdentityP) -> dict[str, Any]:
             done.append({"name": i.name, "edge": i.edge})
     out: dict[str, Any] = {**plan, "done": done[:500]}
     if p.operation == "rename":
-        now = set(_names(sap, coll))
+        now = set(_strips(sap) if p.object_type == "design_strip" else _names(sap, coll))
         bad = [d for d in done if d["new_name"] not in now or d["name"] in now]
         if bad:
             out["not_kept_as_given"] = bad[:50]

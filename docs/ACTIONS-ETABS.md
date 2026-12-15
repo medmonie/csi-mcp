@@ -970,6 +970,21 @@ Create or change a named definition objects refer to: the links of a point sprin
 | `spring_j` |  | `None` | springs at J |
 | `links` |  | `None` | point_spring_links: the link properties Fields: `link` an existing link property; `axial_direction?` the link's axial (local 1) direction: 1-3 = +X / +Y / +Z, 4-6 = -X / -Y / -Z (one of: 1, 2, 3, 4, 5, 6); `angle?` the link's local 2 angle (degrees) |
 
+### `define_material_model`
+
+Advanced material data: the temperatures properties are given at and anisotropic properties. Answers with the data read back.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `material` | yes |  | an existing material |
+| `temperature` |  | `0.0` | the temperature the values below apply at (one of the material's temperatures) |
+| `temperatures` |  | `None` | the temperatures the material's properties are given at (replaces the list) |
+| `anisotropic` |  | `None` | anisotropic mechanical properties Fields: `E` [E1, E2, E3], force / length2; `poisson` [U12, U13, U23, U14, U24, U34, U15, U25, U35, U45, U16, U26, U36, U46, U56]; `alpha` [A1, A2, A3, A12, A13, A23], 1 / temperature; `G` [G12, G13, G23], force / length2 |
+
 ### `set_frame_rebar`
 
 Reinforcement on a concrete frame section, from the designer: beam (covers to the bar centroids, top / bottom longitudinal areas at the I and J ends) or column (rectangular / circular pattern, ties / spiral, clear cover, bar counts and size, tie size, spacing and legs, check or design). Answers with the reinforcement read back.
@@ -1013,7 +1028,7 @@ Create or change a Section Designer section from the designer's shapes at their 
 | `name` | yes |  | the Section Designer section |
 | `material` | yes |  | the section's base material |
 | `design_type` | yes |  | no_design \| general_steel \| concrete_column_check (the program checks the drawn bars) \| concrete_column_design (it designs the bars) (one of: no_design, general_steel, concrete_column_check, concrete_column_design) |
-| `shapes` | yes |  | the shapes and bars, drawn in order Fields: `shape` solid_rect \| solid_circle \| polygon \| i_section \| tee \| angle \| channel \| tube \| pipe \| plate \| rebar_single \| rebar_line \| rebar_circle (one of: solid_rect, solid_circle, polygon, i_section, tee, angle, channel, tube, pipe, plate, rebar_single, rebar_line, rebar_circle); `material?` shape material (default: the section's material); `center?` [x, y] of the shape centre: x horizontal (local 3), y vertical (local 2); `height?` depth (along y); `width?` width (along x); flange width of steel shapes; `flange_thickness?` steel shapes / tube; `web_thickness?` steel shapes / tube; `bottom_width?` i_section bottom flange (default top); `bottom_flange_thickness?` i_section (default top); `diameter?` solid_circle / pipe / rebar_circle; `thickness?` pipe wall / plate; `rotation?` rotation in degrees, counter-clockwise; `points?` polygon: [[x, y], ...] corners in order; `reinforced?` solid_rect / solid_circle / polygon: the shape carries bars; `edge_bars?` solid_rect / polygon: bars along every edge; `edge_bars.bar_size` bar size as the program names it; `edge_bars.spacing` maximum bar spacing along every edge; `edge_bars.cover` clear cover to the bars; `corner_bars?` solid_rect / polygon: bar size at every corner; `bars?` solid_circle / rebar_circle: number of bars; `cover?` solid_circle: cover to the bars; `bar_size?` bar size as the program names it; `rebar_material?` rebar material for bars; `start?` rebar_line: [x, y]; `end?` rebar_line: [x, y]; `spacing?` rebar_line: bar spacing; `end_bars?` rebar_line: bars at both ends |
+| `shapes` | yes |  | the shapes and bars, drawn in order Fields: `shape` solid_rect \| solid_circle \| polygon \| i_section \| tee \| angle \| channel \| tube \| pipe \| plate \| rebar_single \| rebar_line \| rebar_circle (one of: solid_rect, solid_circle, polygon, i_section, tee, angle, channel, tube, pipe, plate, rebar_single, rebar_line, rebar_circle, double_angle, solid_sector, solid_segment, reference_line, reference_circle); `material?` shape material (default: the section's material); `center?` [x, y] of the shape centre: x horizontal (local 3), y vertical (local 2); `height?` depth (along y); `width?` width (along x); flange width of steel shapes; `flange_thickness?` steel shapes / tube; `web_thickness?` steel shapes / tube; `bottom_width?` i_section bottom flange (default top); `bottom_flange_thickness?` i_section (default top); `diameter?` solid_circle / pipe / rebar_circle; `thickness?` pipe wall / plate; `rotation?` rotation in degrees, counter-clockwise; `points?` polygon: [[x, y], ...] corners in order; `reinforced?` solid_rect / solid_circle / polygon: the shape carries bars; `edge_bars?` solid_rect / polygon: bars along every edge; `edge_bars.bar_size` bar size as the program names it; `edge_bars.spacing` maximum bar spacing along every edge; `edge_bars.cover` clear cover to the bars; `corner_bars?` solid_rect / polygon: bar size at every corner; `bars?` solid_circle / rebar_circle: number of bars; `cover?` solid_circle: cover to the bars; `bar_size?` bar size as the program names it; `rebar_material?` rebar material for bars; `start?` rebar_line: [x, y]; `end?` rebar_line: [x, y]; `spacing?` rebar_line: bar spacing; `end_bars?` rebar_line: bars at both ends; `gap?` ; `sweep_angle?` ; `radius?`  |
 | `replace` |  | `False` | change an existing section (its shapes are all redrawn) |
 
 ### `define_layered_shell`
@@ -1577,7 +1592,7 @@ Rename objects, set their GUID (blank = a new one), or select links, tendons by 
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
 | `operation` | yes |  | rename \| set_guid \| select (links, tendons and others by name) (one of: rename, set_guid, select) |
-| `object_type` | yes |  | point \| frame \| area \| link \| tendon (one of: point, frame, area, link, tendon) |
+| `object_type` | yes |  | point \| frame \| area \| link \| tendon\| design_strip (rename, GUID) (one of: point, frame, area, link, tendon, design_strip) |
 | `items` | yes |  | objects with their new name / GUID / edge Fields: `name` the object; `new_name?` rename: the new name; `guid?` set_guid: the GUID; '' = a new one; `edge?` select_edges: the area edge number |
 | `deselect` |  | `False` | select / select_edges: deselect instead |
 

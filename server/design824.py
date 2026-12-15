@@ -216,6 +216,10 @@ def design_operations(p: DesignOpP) -> dict[str, Any]:
     return out
 
 
+STRIP_LABEL = {"ChangeName": "DesignConcreteSlab.DesignStrip.ChangeName",
+               "Delete": "DesignConcreteSlab.DesignStrip.Delete"}
+
+
 def _named_design_item(p: DesignOpP, sap: Any, obj: Any) -> dict[str, Any]:
     """Concrete shell design requests (DesignConcreteShell.DesignRequest) and design strips
     (DesignConcreteSlab.DesignStrip): rename, set the lists, delete; read back by name lists."""
@@ -231,7 +235,7 @@ def _named_design_item(p: DesignOpP, sap: Any, obj: Any) -> dict[str, Any]:
         name, meth = p.strip, STRIP_OPS[p.operation]
         g = _try(sap, "DesignConcreteSlab.DesignStrip.GetNameList")
         names = [str(x) for x in as_list(g[1])] if g else []
-        label = f"DesignConcreteSlab.DesignStrip.{meth}"
+        label = STRIP_LABEL.get(meth, f"DesignConcreteSlab.DesignStrip.{meth}")
     if name not in names:
         raise CSIValidationError(f"'{name}' is not defined.", hint=f"Defined: {names[:40]}")
     if p.new_name and p.new_name in names:

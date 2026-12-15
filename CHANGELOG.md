@@ -200,6 +200,23 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
   - Left out: LoadPatterns.AutoSeismic.SetIBC2006 (a superseded code; set_auto_seismic offers ASCE 7-16),
     NamedDisplay.SaveToFile (writes a program display file only SAP2000 reads), and the gated call_api_write of
     the plan: the server keeps writing only through actions that check, snapshot and read back.
+- Coverage plan phase 5 (materials, Section Designer, decks, strips; tests/live_cov5.py, all checks pass: SAP2000 9,
+  ETABS and SAFE 7 each):
+  - define_material_model (new): the temperatures a material's properties are given at and anisotropic properties
+    (all three; SetMPAnisotropic needs all 15 Poisson terms, measured); SAP2000 coupled nonlinear models (2D: steel
+    Von Mises, concrete modified Darwin-Pecknold; 3D: concrete Faria damage plasticity), Von Mises hardening, Faria
+    parameters and tendon relaxation (CEB-FIP 90 class, integration, scale factor). Each is read back. Measured on
+    SAP2000 27.1: the Von Mises yield stress is kept only for 'no design' materials (others use their Fy).
+  - define_section_designer_section (SAP2000): double angles, solid sectors and segments, reference lines and
+    circles, read back. Left out (measured): SetReinfRectangular answers 1 inside a solid shape, and
+    SetShapeConcreteModel / SetShapeReinforcement are 'not implemented' in SAP2000 27.1.
+  - Design strips (ETABS / SAFE): create_strips answers each strip's stations (coordinates, widths before / after)
+    and GUID from GetDesignStrip_1; edit_object_identity renames strips and sets their GUID (GUID form or '' for a
+    new one; other text answers 1).
+  - Not added: the older deck calls (SetDeck, SetDeckFilled / Unfilled / SolidSlab and getters). define_deck_section
+    already sets and reads every field with SetDeck_1 / GetDeck_1, and GetDeckSolidSlab still reads the stud Fu a
+    million times too large on ETABS 24 / SAFE 24. Strip rename / delete were already in design_operations; the
+    coverage count now sees them, and the Section Designer getters and steel shape setters it missed.
 
 ## 0.35.0 - 2026-12-08
 

@@ -134,7 +134,7 @@ def define_nonprismatic_section(p: NonPrismaticP) -> dict[str, Any]:
 def _shape_detail(sap: Any, name: str, shape: str, kind: str) -> dict[str, Any]:
     """One shape's data through its getter (getters exist in E, S and F for the main shapes)."""
     def g(meth: str) -> list[Any] | None:
-        return _try(sap, f"PropFrame.SDShape.{meth}", name, shape)
+        return _try(sap, SD_GET[meth], name, shape)
     if kind == "solid_rect":
         o = g("GetSolidRect")
         if o:
@@ -163,6 +163,24 @@ def _shape_detail(sap: Any, name: str, shape: str, kind: str) -> dict[str, Any]:
         if o:
             return {"material": str(o[0]), "center": [_f(o[3]), _f(o[4])], "height": _f(o[5]), "width": _f(o[6]),
                     "flange_thickness": _f(o[7]), "web_thickness": _f(o[8]), "rotation": _f(o[9])}
+    if kind == "double_angle":
+        o = g("GetDblAngle")
+        if o:
+            return {"material": str(o[0]), "center": [_f(o[3]), _f(o[4])], "height": _f(o[5]), "width": _f(o[6]),
+                    "flange_thickness": _f(o[7]), "web_thickness": _f(o[8]), "gap": _f(o[9]), "rotation": _f(o[10])}
+    if kind in ("solid_sector", "solid_segment"):
+        o = g("GetSolidSector" if kind == "solid_sector" else "GetSolidSegment")
+        if o:
+            return {"material": str(o[0]), "center": [_f(o[2]), _f(o[3])], "sweep_angle": _f(o[4]),
+                    "rotation": _f(o[5]), "radius": _f(o[6])}
+    if kind == "reference_line":
+        o = g("GetRefLine")
+        if o:
+            return {"start": [_f(o[0]), _f(o[1])], "end": [_f(o[2]), _f(o[3])]}
+    if kind == "reference_circle":
+        o = g("GetRefCircle")
+        if o:
+            return {"center": [_f(o[0]), _f(o[1])], "diameter": _f(o[2])}
     if kind == "tube":
         o = g("GetTube")
         if o:
@@ -195,6 +213,21 @@ def _shape_detail(sap: Any, name: str, shape: str, kind: str) -> dict[str, Any]:
     return {}
 
 
+# literal labels (the coverage count reads them); getters exist in E, S and F for the main shapes
+SD_GET = {
+    "GetSolidRect": "PropFrame.SDShape.GetSolidRect", "GetSolidCircle": "PropFrame.SDShape.GetSolidCircle",
+    "GetPolygon": "PropFrame.SDShape.GetPolygon", "GetISection": "PropFrame.SDShape.GetISection",
+    "GetTee": "PropFrame.SDShape.GetTee", "GetAngle": "PropFrame.SDShape.GetAngle",
+    "GetChannel": "PropFrame.SDShape.GetChannel", "GetTube": "PropFrame.SDShape.GetTube",
+    "GetPipe": "PropFrame.SDShape.GetPipe", "GetPlate": "PropFrame.SDShape.GetPlate",
+    "GetReinfSingle": "PropFrame.SDShape.GetReinfSingle", "GetReinfLine": "PropFrame.SDShape.GetReinfLine",
+    "GetReinfCircle": "PropFrame.SDShape.GetReinfCircle", "GetDblAngle": "PropFrame.SDShape.GetDblAngle",
+    "GetSolidSector": "PropFrame.SDShape.GetSolidSector", "GetSolidSegment": "PropFrame.SDShape.GetSolidSegment",
+    "GetRefLine": "PropFrame.SDShape.GetRefLine", "GetRefCircle": "PropFrame.SDShape.GetRefCircle"}
+SD_SET_STEEL = {"tee": "SDShape.SetTee", "angle": "SDShape.SetAngle", "channel": "SDShape.SetChannel",
+                "tube": "SDShape.SetTube"}
+
+
 def read_sd(sap: Any, name: str) -> dict[str, Any] | None:
     o = _try(sap, "PropFrame.GetSDSection", name, "", 0, [], [], 0, 0, "", "") or \
         _try(sap, "PropFrame.GetSDSection", name)
@@ -219,7 +252,8 @@ def read_sd(sap: Any, name: str) -> dict[str, Any] | None:
 
 
 ShapeKind = Literal["solid_rect", "solid_circle", "polygon", "i_section", "tee", "angle", "channel", "tube", "pipe",
-                    "plate", "rebar_single", "rebar_line", "rebar_circle"]
+                    "plate", "rebar_single", "rebar_line", "rebar_circle", "double_angle", "solid_sector",
+                    "solid_segment", "reference_line", "reference_circle"]
 NEEDS = {"solid_rect": ("center", "height", "width"), "solid_circle": ("center", "diameter"), "polygon": ("points",),
          "i_section": ("center", "height", "width", "flange_thickness", "web_thickness"),
          "tee": ("center", "height", "width", "flange_thickness", "web_thickness"),
@@ -228,7 +262,12 @@ NEEDS = {"solid_rect": ("center", "height", "width"), "solid_circle": ("center",
          "tube": ("center", "height", "width", "flange_thickness", "web_thickness"),
          "pipe": ("center", "diameter", "thickness"), "plate": ("center", "thickness", "width"),
          "rebar_single": ("center", "bar_size"), "rebar_line": ("start", "end", "spacing", "bar_size"),
-         "rebar_circle": ("center", "diameter", "bars", "bar_size")}
+         "rebar_circle": ("center", "diameter", "bars", "bar_size"),
+         # coverage plan phase 5 (SAP2000 27.1, measured): SetReinfRectangular answers 1 inside a solid shape and
+         # SetShapeConcreteModel / SetShapeReinforcement are 'not implemented', so they are not offered
+         "double_angle": ("center", "height", "width", "flange_thickness", "web_thickness", "gap"),
+         "solid_sector": ("center", "sweep_angle", "radius"), "solid_segment": ("center", "sweep_angle", "radius"),
+         "reference_line": ("start", "end"), "reference_circle": ("center", "diameter")}
 
 
 class EdgeBars(Params):
@@ -240,7 +279,8 @@ class EdgeBars(Params):
 class SDShape(Params):
     shape: ShapeKind = Field(description=(
         "solid_rect | solid_circle | polygon | i_section | tee | angle | channel | tube | pipe | plate | rebar_single "
-        "| rebar_line | rebar_circle"))
+        "| rebar_line | rebar_circle[[S: | double_angle | solid_sector | solid_segment | reference_line | "
+        "reference_circle (guides, no material)]]"))
     material: str | None = Field(default=None, description="shape material (default: the section's material)")
     center: list[float] | None = Field(default=None, min_length=2, max_length=2, description=(
         "[x, y] of the shape centre: x horizontal (local 3), y vertical (local 2)"))
@@ -266,6 +306,10 @@ class SDShape(Params):
     end: list[float] | None = Field(default=None, min_length=2, max_length=2, description="rebar_line: [x, y]")
     spacing: float | None = Field(default=None, gt=0, description="rebar_line: bar spacing")
     end_bars: bool = Field(default=True, description="rebar_line: bars at both ends")
+    gap: float | None = Field(default=None, ge=0, description="[[S:double_angle: gap between the two angles]]")
+    sweep_angle: float | None = Field(default=None, gt=0, le=360, description=(
+        "[[S:solid_sector / solid_segment: the angle it spans, degrees]]"))
+    radius: float | None = Field(default=None, gt=0, description="[[S:solid_sector / solid_segment: radius]]")
 
     @model_validator(mode="after")
     def _need(self) -> "SDShape":
@@ -310,9 +354,20 @@ def _add_shape(sd: Any, name: str, i: int, s: SDShape, mat: str) -> str:
                      s.width, s.flange_thickness, s.web_thickness, s.bottom_width or s.width,
                      s.bottom_flange_thickness or s.flange_thickness)
     elif s.shape in ("tee", "angle", "channel", "tube"):
-        meth = {"tee": "SetTee", "angle": "SetAngle", "channel": "SetChannel", "tube": "SetTube"}[s.shape]
-        o = api_call(f"SDShape.{meth}", getattr(sd, meth), name, sh, m, "", c[0], c[1], s.rotation, -1, s.height,
+        label = SD_SET_STEEL[s.shape]
+        o = api_call(label, getattr(sd, label.split(".")[1]), name, sh, m, "", c[0], c[1], s.rotation, -1, s.height,
                      s.width, s.flange_thickness, s.web_thickness)
+    elif s.shape == "double_angle":
+        o = api_call("SDShape.SetDblAngle", sd.SetDblAngle, name, sh, m, "", c[0], c[1], s.rotation, -1, s.height,
+                     s.width, s.flange_thickness, s.web_thickness, s.gap, s.flange_thickness)
+    elif s.shape in ("solid_sector", "solid_segment"):
+        label = "SDShape.SetSolidSector" if s.shape == "solid_sector" else "SDShape.SetSolidSegment"
+        o = api_call(label, getattr(sd, label.split(".")[1]), name, sh, m, c[0], c[1], s.sweep_angle, s.rotation,
+                     s.radius, -1)
+    elif s.shape == "reference_line":
+        o = api_call("SDShape.SetRefLine", sd.SetRefLine, name, sh, s.start[0], s.start[1], s.end[0], s.end[1])
+    elif s.shape == "reference_circle":
+        o = api_call("SDShape.SetRefCircle", sd.SetRefCircle, name, sh, c[0], c[1], s.diameter)
     elif s.shape == "pipe":
         o = api_call("SDShape.SetPipe", sd.SetPipe, name, sh, m, "", c[0], c[1], -1, s.diameter, s.thickness)
     elif s.shape == "plate":
@@ -440,8 +495,9 @@ def etabs_import_sd(sap: Any, p: "SDP") -> dict[str, Any]:
 @action("define_section_designer_section", "Create or change a Section Designer section from the designer's "
         "shapes at their coordinates (x horizontal along local 3, y vertical along local 2: I33 is about the "
         "horizontal axis), with the design type (none, general steel, concrete column check / design): [[S:solid "
-        "rectangles, circles and polygons (optionally reinforced: edge / corner bars, circular bars), steel I / tee "
-        "/ angle / channel / tube / pipe / plate shapes and single, line or circular bars]][[E:concrete solid "
+        "rectangles, circles, sectors, segments and polygons (optionally reinforced: edge / corner bars, circular "
+        "bars), steel I / tee / angle / double angle / channel / tube / pipe / plate shapes, reference lines / circles "
+        "and single, line or circular bars]][[E:concrete solid "
         "rectangles and circles (without bars inside), steel I / tube / pipe / plate shapes and single, line or "
         "circular bars, through ETABS's Section Designer tables (draw polygons in the program)]]. Answers with the "
         "shapes and the section properties read back.",

@@ -15,7 +15,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import Params, _dry, action, bridge
-from csi_bridge import CSIReadBackError, CSIValidationError, api_call, describe_units
+from csi_bridge import CSIReadBackError, CSIValidationError, api_call, as_list, describe_units
 from model_read import _try
 from modelling import _start_edit
 from objects import _EditP
@@ -105,6 +105,23 @@ def _add_point(sap: Any, x: float, y: float, z: float) -> str:
     return str(o[0])
 
 
+def read_strip(sap: Any, name: str) -> dict[str, Any] | None:
+    """A design strip through its typed getters (coverage plan phase 5; ETABS 24 / SAFE 24): the points along it
+    with their coordinates and widths before / after each point, and its GUID."""
+    g = _try(sap, "DesignConcreteSlab.DesignStrip.GetDesignStrip_1", name)
+    if not g:
+        g = _try(sap, "DesignConcreteSlab.DesignStrip.GetDesignStrip", name)
+        g = [None, *g] if g else None
+    if not g:
+        return None
+    r = lambda v: round(float(v), 6)  # noqa: E731
+    pts = [{"point": str(pt), "xyz": [r(x), r(y), r(z)], "width_before": [r(bl), r(br)],
+            "width_after": [r(al), r(ar)], "auto_widen": bool(w)}
+           for pt, x, y, z, bl, br, al, ar, w in zip(*(as_list(g[i]) for i in range(1, 10)))]
+    guid = _try(sap, "DesignConcreteSlab.DesignStrip.GetGUID", name)
+    return {"stations": pts, "guid": str(guid[0]) if guid else None}
+
+
 @action("create_strips", "Create design strips (strip-based slab design): each strip from a start to an end point "
         "with left / right widths, layer A / B, and optionally column / middle strip design type. Answers with the "
         "strips read back.", "Modelling", "edit", StripsP, programs="EF", fields={"story": "E", "z": "F"})
@@ -157,6 +174,9 @@ def create_strips(p: StripsP) -> dict[str, Any]:
         raise CSIReadBackError(f"Strips not in the table after the write: {missing}")
     out = [{"name": n, "layer": got[n].get("Layer"), "width_left": float(got[n].get("WStartLeft") or 0),
             "width_right": float(got[n].get("WStartRight") or 0), "design_type": dback.get(n)} for n in names]
+    with bridge.units_scope(sap, p.units):
+        for rec in out[:50]:
+            rec.update(read_strip(sap, rec["name"]) or {})
     return {**plan, "z": z, "read_back": out, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 
