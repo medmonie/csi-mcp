@@ -1206,6 +1206,20 @@ def load_3d(geo: dict[str, Any], loads: dict[str, list], w: float, h: float, sty
     fl = [x for x in loads.get("frames", []) if x[0] in byname]
     fp = [x for x in loads.get("frame_points", []) if x[0] in byname]
     jl = [x for x in loads.get("points", []) if x[0] in pts]
+    nu = loads.get("nonuniform", [])
+    nuv = []                                                # (area, [(xyz, value, unit vector)])
+    for n, di, cs in nu:
+        nrm = _area_normal([list(c[0]) for c in cs])
+        if di.startswith("face"):
+            u = nrm if "bottom" in di else tuple(-c for c in nrm)
+        elif di.startswith("Local"):
+            u = nrm
+        else:
+            key = {"Global-X": "X", "Global-Y": "Y"}.get(di.replace(" Proj", ""), "Gravity")
+            u = load_dir_vector(key)
+        nuv.append((n, [(tuple(c[0]), float(c[1]), u) for c in cs]))
+    pmax = max((abs(v) for _, cs in nuv for _, v, _ in cs), default=0.0)
+    kp = 0.12 * size / pmax if pmax > 0 else 0.0
     wmax = max((max(abs(x[3]), abs(x[4])) for x in fl), default=0.0)
     kd = 0.09 * size / wmax if wmax > 0 else 0.0           # distributed load: largest = 9 % of the model size
     la = 0.12 * size                                       # point / joint arrows
@@ -1228,6 +1242,9 @@ def load_3d(geo: dict[str, Any], loads: dict[str, list], w: float, h: float, sty
             if abs(f6[k]) > 1e-12:
                 extra.append(tuple(c - (la if j == k else 0) * (1 if f6[k] >= 0 else -1)
                                    for j, c in enumerate((p["x"], p["y"], p["z"]))))
+    for _, cs in nuv:
+        for q, val, u in cs:
+            extra.append(tuple(c - uu * kp * val for c, uu in zip(q, u)))
     v = _View([_iso(p) for p in xyz + extra], w - 4, h - 26, margin=22, y0=16)
     P = lambda p: v(*_iso(p))  # noqa: E731
     labels: list[tuple[float, float, str]] = []
@@ -1276,6 +1293,40 @@ def load_3d(geo: dict[str, Any], loads: dict[str, list], w: float, h: float, sty
         else:
             labels.append((st1[0], st1[1] + 2, _fmt(v1)))
             labels.append((st2[0], st2[1] + 2, _fmt(v2)))
+    if nuv:                                 # non-uniform area loads: arrows at the points, outline on the
+        rk = lambda q: tuple(round(c, 4) for c in q)  # noqa: E731   outer edges, each value labelled once
+        edges: dict[tuple, list] = {}
+        pts_nu: dict[tuple, tuple] = {}
+        for _, cs in nuv:
+            m = len(cs)
+            for i in range(m):
+                q1, v1, u1 = cs[i]
+                q2, v2, _ = cs[(i + 1) % m]
+                edges.setdefault(tuple(sorted((rk(q1), rk(q2)))), []).append((q1, v1, q2, v2, u1))
+                pts_nu.setdefault(rk(q1), (q1, v1, u1))
+        tail = lambda q, val, u: tuple(c - uu * kp * val for c, uu in zip(q, u))  # noqa: E731
+        for lst in edges.values():
+            if len(lst) == 1:
+                q1, v1, q2, v2, u1 = lst[0]
+                d.add(Line(*P(tail(q1, v1, u1)), *P(tail(q2, v2, u1)), strokeColor=_c(ink), strokeWidth=0.6))
+        allp = list(pts_nu.values())
+        step = max(1, len(allp) // 300)
+        for q, val, u in allp[::step]:
+            if abs(val) * kp > 1e-9:
+                _arrow(d, P(tail(q, val, u)), P(q), ink, head=2.0, width=0.4)
+        byval: dict[float, tuple] = {}
+        for q, val, u in allp:
+            if abs(val) > 1e-9:
+                k = float(f"{val:.3g}")
+                if k not in byval or (q[0] + q[1], q[2]) < (byval[k][0][0] + byval[k][0][1], byval[k][0][2]):
+                    byval[k] = (q, val, u)
+        keys = sorted(byval)
+        if len(keys) > 8:
+            keys = [keys[round(i * (len(keys) - 1) / 7)] for i in range(8)]
+        for k in keys:
+            q, val, u = byval[k]
+            st = P(tail(q, val, u))
+            labels.append((st[0] - 6, st[1], _fmt(val)))
     for n, rd, val, di in fp:
         f = byname[n]
         a, b = _p1(f), _p2(f)
@@ -1311,4 +1362,4 @@ def load_3d(geo: dict[str, Any], loads: dict[str, list], w: float, h: float, sty
     for x, y, txt in labels[:LABEL_CAP]:
         d.add(Rect(x - len(txt) * 1.45, y - 1.2, len(txt) * 2.9, 6.6, fillColor=_c("#ffffff"), strokeColor=None))
         _text(d, x, y, txt, 5.4, DARK)
-    return d, (len([a for a in geo["areas"] if a["name"] in aval]), len(fl) + len(fp), len(jl))
+    return d, (len([a for a in geo["areas"] if a["name"] in aval]) + len(nuv), len(fl) + len(fp), len(jl))

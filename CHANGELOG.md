@@ -65,6 +65,16 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
     grids; load_view 3d or plan gives one of them. Also in export_report plots.
   - Run flags and active DOF were already in set_analysis_options; checked again live in all three.
   - Tool description budget 21 000 characters per program (was 20 000) for the new actions.
+- assign_nonuniform_area_load (new, all three; tests/live_nonuniform.py): p = A*x + B*y + C*z + D or hydrostatic
+  (fluid unit weight, free-surface level) on walls, tanks and slabs. ETABS / SAFE have no API setter, but their
+  editable table 'Area Load Assignments - Non-uniform' carries Assign > Shell Loads > Non-uniform (measured: Dir
+  Local-1/2/3, Global-X/Y, Gravity, ... Proj; Restriction Use All Values / Zero Negative Values / Zero Positive
+  Values, 'None' refused). SAP2000: joint pattern by XYZ on the areas' joints + surface pressure (value 1, face
+  bottom, or top with reverse). Checked by base reactions: wall 6 m x 4 m, water to 3 m: 270 kN (ETABS, SAP2000);
+  slab p = 2x + 1 on 6 m x 6 m: 252 kN (SAFE). Measured: SAP2000 interpolates a joint pattern between an area
+  object's own joints (one undivided wall gave 360 kN); the action warns when the free surface cuts an area and
+  says to divide it. Drawn in the 3-D load plot (arrows normal to the shell, outline on the outer edges, each value
+  once). PointObj.SetPatternByPressure (SAP2000) is not wrapped: the hydrostatic rule gives the same pattern.
 - MAT_TYPES: 9 = Soil. Stale units arguments removed from live_86 / live_88 / live_811.
 
 ## 0.35.0 - 2026-12-08

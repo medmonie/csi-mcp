@@ -655,7 +655,7 @@ def _soil(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any], pl
 
 # --------------------------------------------------------------------------- input loads
 
-def read_loads_raw(sap: Any) -> dict[str, list]:
+def read_loads_raw(sap: Any, sw: str | None = None) -> dict[str, list]:
     """Assigned loads with their numbers (present units): {'areas': [(name, pattern, value, dir)], 'frames': [(name,
     pattern, rd1, rd2, v1, v2, dir)], 'frame_points': [(name, pattern, rd, value, dir)], 'points': [(name, pattern,
     [F1..M3])]}."""
@@ -682,11 +682,16 @@ def read_loads_raw(sap: Any) -> dict[str, list]:
     for o in rows("PointObj", "GetLoadForce"):
         for n, pat, *f in zip(*(as_list(o[i]) for i in (1, 2, 5, 6, 7, 8, 9, 10))):
             out["points"].append((str(n), str(pat), [float(x) for x in f]))
+    out["nonuniform"] = []
+    if sw:
+        from nonuniform import read_nonuniform
+        out["nonuniform"] = [(x["area"], x["pattern"], x["dir"], x.get("outline") or x["corners"])
+                             for x in read_nonuniform(sap, sw)]
     return out
 
 
 def _loads(p: PlotP, sap: Any, sw: str, u: dict, out: dict[str, Any], plan: "_Plan") -> None:
-    raw = read_loads_raw(sap)
+    raw = read_loads_raw(sap, sw)
     pats_with = sorted({x[1] for k in raw for x in raw[k]})
     pats = p.load_patterns or pats_with
     allp = bridge.try_name_list(sap, ["LoadPatterns"])[0] or []
@@ -729,6 +734,9 @@ def _loads(p: PlotP, sap: Any, sw: str, u: dict, out: dict[str, Any], plan: "_Pl
         for n, pt, f in raw["points"]:
             if pt == pat and n in zof:
                 per[round(zof[n], 3)]["points"].append((n, f))
+        nu = sum(1 for x in raw["nonuniform"] if x[1] == pat)
+        if nu:
+            out["skipped"].append((f"loads {pat}", f"{nu} non-uniform area loads are drawn in the 3-D view"))
         if off:
             out["skipped"].append((f"loads {pat}", f"{off} loads on walls / columns (not horizontal) are not drawn "
                                                    "in plan"))
@@ -762,7 +770,8 @@ def _loads_3d(p: PlotP, raw: dict[str, list], pats: list[str], geo: dict[str, An
                             if pt == pat and n in names["frames"]],
                  "frame_points": [(n, rd, val, di) for n, pt, rd, val, di in raw["frame_points"]
                                   if pt == pat and n in names["frames"]],
-                 "points": [(n, f) for n, pt, f in raw["points"] if pt == pat and n in names["points"]]}
+                 "points": [(n, f) for n, pt, f in raw["points"] if pt == pat and n in names["points"]],
+                 "nonuniform": [(n, di, cs) for n, pt, di, cs in raw["nonuniform"] if pt == pat]}
         if not any(loads.values()):
             out["skipped"].append((f"loads {pat}", "no loads in this pattern"))
             continue
@@ -770,7 +779,8 @@ def _loads_3d(p: PlotP, raw: dict[str, list], pats: list[str], geo: dict[str, An
             out["skipped"].append((f"loads {pat}", f"max_plots {p.max_plots} reached"))
             continue
         d, (na, nf, npt) = dg.load_3d(geo, loads, W, H, sw)
-        dirs = sorted({x[-1] for k in ("areas", "frames", "frame_points") for x in loads[k]})
+        dirs = sorted({x[-1] for k in ("areas", "frames", "frame_points") for x in loads[k]}
+                      | {x[1] for x in loads["nonuniform"]})
         f_, l_ = u["force"], u["length"]
         title = (f"3-D View  Load Assigns ({pat})  [{f_}/{l_}\u00b2, {f_}/{l_}, {f_}]  "
                  f"{', '.join(dirs) or 'Global'}")

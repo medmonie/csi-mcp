@@ -1647,6 +1647,31 @@ ETABS towers: list them, allow multiple towers, add a tower with its stories, co
 | `bottom_story_height` |  | `None` | add: bottom story height |
 | `associate_with` |  | `None` | delete: move its objects to this tower |
 
+### `assign_nonuniform_area_load`
+
+Non-uniform area load p = A*x + B*y + C*z + D, or hydrostatic pressure (fluid unit weight and free-surface level) on walls / tanks / slabs(Assign > Shell Loads > Non-uniform, through the editable database table). Reads the load back with the values at the corners. Values come from the user.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `area_names` |  | `None` | area object names; give names or group |
+| `group` |  | `None` | a group of objects instead of names (e.g. 'ALL' / 'All') |
+| `load_pattern` | yes |  | an existing load pattern |
+| `method` | yes |  | hydrostatic: p = unit_weight x (fluid_level - z) below the fluid surface, 0 above (walls, tanks, retaining walls) \| linear: p = A*x + B*y + C*z + D (one of: hydrostatic, linear) |
+| `unit_weight` |  | `None` | hydrostatic: unit weight of the fluid, force / length^3 of the units (water 10 kN/m3); from the user |
+| `fluid_level` |  | `None` | hydrostatic: Z of the free surface (length units) |
+| `a` |  | `0.0` | linear: A (force / length^3) |
+| `b` |  | `0.0` | linear: B (force / length^3) |
+| `c` |  | `0.0` | linear: C (force / length^3) |
+| `d` |  | `0.0` | linear: D (force / length^2) |
+| `restriction` |  | `all` | linear: keep all values \| positive_only (negative values set to 0) \| negative_only (one of: all, positive_only, negative_only) |
+| `direction` |  | `local_3` | load direction; local_3 = normal to the shell (a positive value pushes toward +3) (one of: local_3, local_1, local_2, global_x, global_y, gravity, global_x_proj, global_y_proj, gravity_proj) |
+| `reverse` |  | `False` | push toward -3 (the other face) instead of +3: the side of the wall the fluid is on |
+| `replace` |  | `True` | replace the areas' earlier non-uniform load of this pattern |
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+
 ### `assign_support_displacement`
 
 Ground (support) displacements and rotations at joints, in a load pattern - settlement or imposed support movement [U1, U2, U3, R1, R2, R3] from the designer. They act only in the joints' restrained or spring degrees of freedom: the answer lists joints where a non-zero value meets a free direction (no effect). Answers with the displacements read back.

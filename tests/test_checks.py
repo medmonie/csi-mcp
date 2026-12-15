@@ -48,3 +48,20 @@ def test_load_3d_draws_all_kinds():
     assert dg.load_dir_vector("Gravity") == (0.0, 0.0, -1.0)
     assert dg.load_dir_vector("ProjectedX") == (1.0, 0.0, 0.0)
     assert dg.load_dir_vector("Local3", ((1, 0, 0), (0, 0, 1), (0, -1, 0))) == (0, -1, 0)
+
+
+def test_nonuniform_rule_and_values():
+    import nonuniform as nu
+    p = nu.NonUniformP(software="ETABS", area_names=["1"], load_pattern="HP", method="hydrostatic",
+                       unit_weight=10.0, fluid_level=3.0)
+    a, b, c, d, r = nu.rule(p)
+    assert (a, b, c, d, r) == (0.0, 0.0, -10.0, 30.0, "positive_only")
+    assert nu.value_at(a, b, c, d, r, (0, 0, 0)) == 30.0 and nu.value_at(a, b, c, d, r, (0, 0, 4)) == 0.0
+    rv = nu.rule(nu.NonUniformP(software="ETABS", area_names=["1"], load_pattern="HP", method="hydrostatic",
+                                unit_weight=10.0, fluid_level=3.0, reverse=True))
+    assert rv == (-0.0, -0.0, 10.0, -30.0, "negative_only")
+    sp = nu.rule(nu.NonUniformP(software="SAP2000", area_names=["1"], load_pattern="HP", method="hydrostatic",
+                                unit_weight=10.0, fluid_level=3.0, reverse=True))
+    assert sp[4] == "positive_only"            # SAP2000: the face carries the side
+    with pytest.raises(ValueError):
+        nu.NonUniformP(software="SAFE", area_names=["1"], load_pattern="HP", method="hydrostatic")

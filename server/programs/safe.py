@@ -46,6 +46,7 @@ ALTERNATIVES = {
                       "areas where a finer mesh is needed.",
     "area_divide": "Draw the slab as several smaller areas.",
     "joint_patterns": "SAFE has no joint patterns; use uniform area loads per region (assign_area_load type uniform).",
-    "surface_pressure": "Use uniform area loads (assign_area_load type uniform).",
+    "surface_pressure": "Use assign_nonuniform_area_load (hydrostatic or A*x + B*y + C*z + D) for a varying "
+                        "load, or assign_area_load type uniform.",
     "piers_spandrels": "SAFE has no piers or spandrels.",
 }

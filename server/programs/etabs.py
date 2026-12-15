@@ -41,7 +41,8 @@ ALTERNATIVES = {
     "area_divide": "Draw the area as several smaller areas.",
     "joint_patterns": "ETABS has no joint patterns. For a load that varies over a wall, split the wall into strips "
                       "and give each its own uniform load (assign_area_load type uniform).",
-    "surface_pressure": "Use uniform area loads (assign_area_load type uniform), per strip for a varying load.",
+    "surface_pressure": "Use assign_nonuniform_area_load (hydrostatic or A*x + B*y + C*z + D) for a varying "
+                        "load, or uniform area loads per strip (assign_area_load type uniform).",
 }
 
 
