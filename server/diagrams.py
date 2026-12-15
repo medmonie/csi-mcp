@@ -1017,3 +1017,100 @@ def punching_plan(points: list[dict[str, Any]], slabs: list[list[tuple[float, fl
         worst = max(worst, r or 0.0)
     _legend(d, w, [(SUPPORT, "critical perimeter, D/C <= 1.0"), (NEG, "D/C > 1.0 or failed")])
     return d, worst
+
+
+# =========================================================================== input loads in plan (0.36.0)
+
+LOAD_FILLS = ("#f6d7a7", "#c5e3f6", "#d3f0c2", "#f3c4d6", "#e2d4f5", "#fbe7a1", "#c9ece6", "#f7cfb6")
+
+
+def load_plan(geo: dict[str, Any], z: float, loads: dict[str, list], w: float, h: float,
+              overlay: dict[str, Any] | None = None):
+    """One load pattern at one level, as the programs' load assign display in plan: areas coloured by their uniform
+    load (legend of the values), frame distributed loads as trapezoids across the frame (height to scale, values
+    at the ends), frame point loads and joint loads as arrows with their values. loads = {'areas': [(name, value,
+    dir)], 'frames': [(name, rd1, rd2, v1, v2, dir)], 'frame_points': [(name, rd, value, dir)], 'points': [(name,
+    text)]} for this pattern. Returns (drawing, counts)."""
+    from reportlab.graphics.shapes import Circle, Line, Polygon, Rect
+    d = _drawing(w, h)
+    at = lambda zz: abs(zz - z) < TOL  # noqa: E731
+    areas = [a for a in geo["areas"] if at(a["z_min"]) and at(a["z_max"])]
+    frames = [f for f in geo["frames"] if at(f["z1"]) and at(f["z2"])]
+    pts = {p["name"]: p for p in geo["points"] if at(p["z"])}
+    xy = [(c[0], c[1]) for a in areas for c in a["coords"]] + [(f["x1"], f["y1"]) for f in frames] + \
+        [(f["x2"], f["y2"]) for f in frames] + [(p["x"], p["y"]) for p in pts.values()]
+    if not xy:
+        return d, (0, 0, 0)
+    size = max(_span(xy, 0)[1] - _span(xy, 0)[0], _span(xy, 1)[1] - _span(xy, 1)[0]) or 1.0
+    grid_pts = overlay_points(overlay, xy)
+    v = _View(xy + grid_pts + [(_span(xy, 0)[0] - 0.08 * size, _span(xy, 1)[0] - 0.08 * size),
+                               (_span(xy, 0)[1] + 0.08 * size, _span(xy, 1)[1] + 0.08 * size)],
+              w - 4, h - 24, margin=16 + overlay_margin(overlay, xy, w), y0=18)
+    aval = {n: (val, di) for n, val, di in loads.get("areas", [])}
+    vals = sorted({(round(val, 6), di) for n, (val, di) in aval.items() if n in {a["name"] for a in areas}})
+    fill = {k: LOAD_FILLS[i % len(LOAD_FILLS)] for i, k in enumerate(vals)}
+    area_labels = []
+    for a in areas:
+        flat = [c for p_ in a["coords"] for c in v(p_[0], p_[1])]
+        k = aval.get(a["name"])
+        col = fill.get((round(k[0], 6), k[1])) if k else None
+        d.add(Polygon(flat, fillColor=_c(col or "#f4f4f4"), strokeColor=_c(GREY), strokeWidth=0.3))
+        if k:
+            area_labels.append((sum(flat[0::2]) / (len(flat) / 2), sum(flat[1::2]) / (len(flat) / 2) - 2,
+                                f"{_fmt(k[0])} {k[1]}".strip()))
+    draw_overlay(d, v, overlay, xy)
+    for f in frames:
+        (x1, y1), (x2, y2) = v(f["x1"], f["y1"]), v(f["x2"], f["y2"])
+        d.add(Line(x1, y1, x2, y2, strokeColor=_c("#8a8a8a"), strokeWidth=0.6))
+    byname = {f["name"]: f for f in frames}
+    fl = [x for x in loads.get("frames", []) if x[0] in byname]
+    wmax = max((max(abs(x[3]), abs(x[4])) for x in fl), default=0.0)
+    k_ = 0.04 * size / wmax if wmax > 0 else 0.0
+    cx, cy = sum(_span(xy, 0)) / 2, sum(_span(xy, 1)) / 2
+    labels: list[tuple[float, float, str, str]] = []
+    for n, r1, r2, v1, v2, di in fl:
+        f = byname[n]
+        ax, ay, bx, by = f["x1"], f["y1"], f["x2"], f["y2"]
+        L = math.hypot(bx - ax, by - ay) or 1.0
+        nx, ny = -(by - ay) / L, (bx - ax) / L
+        if (cx - (ax + bx) / 2) * nx + (cy - (ay + by) / 2) * ny < 0:     # towards the middle of the plan
+            nx, ny = -nx, -ny
+        p1 = (ax + (bx - ax) * r1, ay + (by - ay) * r1)
+        p2 = (ax + (bx - ax) * r2, ay + (by - ay) * r2)
+        q1 = (p1[0] + nx * k_ * abs(v1), p1[1] + ny * k_ * abs(v1))
+        q2 = (p2[0] + nx * k_ * abs(v2), p2[1] + ny * k_ * abs(v2))
+        poly = [c for q in (p1, p2, q2, q1) for c in v(*q)]
+        d.add(Polygon(poly, fillColor=_c("#fbd3b6"), strokeColor=_c(LOAD), strokeWidth=0.5))
+        txt = _fmt(v1) if abs(v1 - v2) < 1e-9 else f"{_fmt(v1)} / {_fmt(v2)}"
+        mx, my = v((q1[0] + q2[0]) / 2, (q1[1] + q2[1]) / 2)
+        labels.append((mx, my + 1.5, f"{txt} {di}".strip(), "middle"))
+    for n, rd, val, di in loads.get("frame_points", []):
+        f = byname.get(n)
+        if not f:
+            continue
+        x, y = v(f["x1"] + (f["x2"] - f["x1"]) * rd, f["y1"] + (f["y2"] - f["y1"]) * rd)
+        d.add(Polygon([x, y, x - 2.2, y + 5, x + 2.2, y + 5], fillColor=_c(LOAD), strokeColor=None))
+        labels.append((x, y + 6.5, f"{_fmt(val)} {di}".strip(), "middle"))
+    npt = 0
+    for n, txt in loads.get("points", []):
+        p = pts.get(n)
+        if not p:
+            continue
+        npt += 1
+        x, y = v(p["x"], p["y"])
+        d.add(Circle(x, y, 2.0, fillColor=_c(NEG), strokeColor=None))
+        d.add(Line(x, y + 2, x + 6, y + 8, strokeColor=_c(NEG), strokeWidth=0.6))
+        labels.append((x + 7, y + 8.5, txt, "start"))
+    for x, y, txt in area_labels[:LABEL_CAP]:
+        _text(d, x, y, txt, 5.5, DARK)
+    for x, y, txt, anchor in labels[:LABEL_CAP]:
+        d.add(Rect(x - (len(txt) * 1.45 if anchor == "middle" else 0), y - 1.2, len(txt) * 2.9, 6.6,
+                   fillColor=_c("#ffffff"), strokeColor=None))
+        _text(d, x, y, txt, 5.2, LOAD if anchor == "middle" else NEG, anchor)
+    leg = [(fill[k], f"{_fmt(k[0])} {k[1]}".strip()) for k in vals[:8]]
+    if fl:
+        leg.append(("#fbd3b6", "frame loads"))
+    if npt:
+        leg.append((NEG, "joint loads"))
+    _legend(d, w, leg)
+    return d, (sum(1 for a in areas if a["name"] in aval), len(fl), npt)

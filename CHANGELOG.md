@@ -36,6 +36,27 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
     with tension or separated joints are outlined in red and counted (uplift_elements).
   - export_report: plots section (plots: [{plot, load_case_or_combo, components, levels}]) puts these pictures in
     the PDF / Word / RTF report; the slab contours of result_diagrams carry grids and supports too.
+- Model checks and assignments (tests/live_checks.py, ETABS 24, SAP2000 27, SAFE 24, 15 Dec 2026, 79 checks):
+  - check_model (new, read): the programs' Check Model is not in their API, so the MCP checks the geometry
+    itself: duplicate joints, free joints, zero-length / duplicate / overlapping frames, crossing frames and
+    joints on frame spans or area edges without a joint (junctions, with whether the analysis mesh connects them
+    anyway), duplicate / degenerate / warped / badly shaped areas.
+  - fix_model (new, edit, fix by fix, dry_run first): merge duplicate joints (SAP2000 EditPoint.Merge; ETABS / SAFE
+    frames reconnected), delete free joints (none with a restraint, spring or load), zero-length / duplicate
+    frames and areas (same section / property only), degenerate areas, split frames at junctions (ETABS / SAFE
+    emulated divide; SAP2000 DivideAtDistance - DivideAtIntersections cuts only at selected objects and missed
+    cuts here), edge constraints; checks again and answers before / after. Measured: all three programs refuse a
+    frame or area drawn on top of an existing one through the API.
+  - define_diaphragm: floors (story names, or 'all') assigns every floor area of those levels; SAP2000 makes one
+    constraint per level. An existing diaphragm of the same type is no longer set again (ETABS 24 answered 1).
+  - assign_pier_spandrel: auto labels the walls as piers, walls in one plane with overlapping plan lines over
+    the stories forming one pier (P1, P2 ...).
+  - modify_load_case (new): change a case in place - pattern scale factors (add / remove), spectrum / history
+    factors, linear <-> nonlinear static keeping the loads, P-Delta, initial case, design load type, name.
+  - plot_results loads: each pattern's input loads in plan per level (area loads by value, frame distributed /
+    point loads to scale, joint loads), with grids; also in export_report plots.
+  - Run flags and active DOF were already in set_analysis_options; checked again live in all three.
+  - Tool description budget 21 000 characters per program (was 20 000) for the new actions.
 - MAT_TYPES: 9 = Soil. Stale units arguments removed from live_86 / live_88 / live_811.
 
 ## 0.35.0 - 2026-12-08

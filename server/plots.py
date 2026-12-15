@@ -33,10 +33,10 @@ DISP_COMPS = ("Uz", "Ux", "Uy")
 SOIL_TABLE = "Soil Pressures"
 DEFAULTS = {"slab_contours": ["M11", "M22"], "wall_contours": ["F22"], "strip_forces": ["M3"],
             "frame_forces": ["bending"], "slab_deflection": ["Uz"], "punching": ["ratio"],
-            "soil_pressure": ["pressure"]}
+            "soil_pressure": ["pressure"], "loads": ["all"]}
 ALLOWED = {"slab_contours": SHELL_COMPS, "wall_contours": SHELL_COMPS, "strip_forces": STRIP_COMPS,
            "frame_forces": FRAME_COMPS, "slab_deflection": DISP_COMPS, "punching": ("ratio",),
-           "soil_pressure": ("pressure",)}
+           "soil_pressure": ("pressure",), "loads": ("all",)}
 PUNCH_TABLE = "Concrete Slab Design - Punching Shear Data"
 W, H = 520.0, 400.0
 STRIP_TABLE = "Strip Forces"
@@ -45,7 +45,7 @@ STRIP_TABLE = "Strip Forces"
 class PlotP(Params):
     software: Software = SOFTWARE
     plot: Literal["slab_contours", "wall_contours", "strip_forces", "frame_forces", "slab_deflection",
-                  "punching", "soil_pressure"] = Field(description=(
+                  "punching", "soil_pressure", "loads"] = Field(description=(
         "slab_contours: horizontal shells (floors / slabs) per level | wall_contours: vertical shells per wall plane "
         "| strip_forces: design-strip force diagrams per level and layer[[S: (ETABS / SAFE only)]] | frame_forces: "
         "frame P / V / M diagrams per elevation (grid line) | slab_deflection: contour of the slab joints' "
@@ -53,7 +53,11 @@ class PlotP(Params):
         "and D/C ratios per level, from the program's slab design (run_design concrete_slab first)]] | soil_pressure: "
         "contour of the soil pressure under mats / footings on area springs per level (compression negative, as "
         "the programs; uplift / tension outlined in red)[[EF:, from the program's 'Soil Pressures' table]][[S:, "
-        "derived as area spring stiffness x vertical displacement (SAP2000 has no soil pressure output)]]"))
+        "derived as area spring stiffness x vertical displacement (SAP2000 has no soil pressure output)]] | loads: the "
+        "input loads of each load pattern per level in plan (area uniform loads by value, frame distributed / point "
+        "loads, joint loads), as the programs' load assign display"))
+    load_patterns: list[str] | None = Field(default=None, max_length=40, description=(
+        "loads: the load patterns to draw (default every pattern that has loads)"))
     load_case_or_combo: str | None = Field(default=None, min_length=1, description=(
         "the load case or combination to plot (one); not used by punching (the design combinations govern)"))
     components: list[str] | None = Field(default=None, max_length=8, description=(
@@ -76,7 +80,7 @@ class PlotP(Params):
 
     @model_validator(mode="after")
     def _check(self) -> "PlotP":
-        if self.plot != "punching" and not self.load_case_or_combo:
+        if self.plot not in ("punching", "loads") and not self.load_case_or_combo:
             raise ValueError(f"{self.plot} needs load_case_or_combo")
         allowed = ALLOWED[self.plot]
         comps = self.components or DEFAULTS[self.plot]
@@ -645,6 +649,100 @@ def _soil(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any], pl
                                              if uplift else "none: the whole footprint is in compression")})
 
 
+# --------------------------------------------------------------------------- input loads
+
+def read_loads_raw(sap: Any) -> dict[str, list]:
+    """Assigned loads with their numbers (present units): {'areas': [(name, pattern, value, dir)], 'frames': [(name,
+    pattern, rd1, rd2, v1, v2, dir)], 'frame_points': [(name, pattern, rd, value, dir)], 'points': [(name, pattern,
+    [F1..M3])]}."""
+    from model_read import LOAD_DIRS, _group_call, _names, _try
+
+    def rows(coll: str, method: str) -> list[list[Any]]:
+        g = _group_call(sap, f"{coll}.{method}")
+        if g is not None:
+            return [g]
+        return [o for o in (_try(sap, f"{coll}.{method}", n) for n in _names(sap, coll)[:20000]) if o and o[0]]
+
+    def dname(code: Any) -> str:
+        return str(LOAD_DIRS.get(int(code), code))
+    out: dict[str, list] = {"areas": [], "frames": [], "frame_points": [], "points": []}
+    for o in rows("AreaObj", "GetLoadUniform"):
+        for n, pat, di, val in zip(*(as_list(o[i]) for i in (1, 2, 4, 5))):
+            out["areas"].append((str(n), str(pat), float(val), dname(di)))
+    for o in rows("FrameObj", "GetLoadDistributed"):
+        for n, pat, di, r1, r2, v1, v2 in zip(*(as_list(o[i]) for i in (1, 2, 5, 6, 7, 10, 11))):
+            out["frames"].append((str(n), str(pat), float(r1), float(r2), float(v1), float(v2), dname(di)))
+    for o in rows("FrameObj", "GetLoadPoint"):
+        for n, pat, di, rd, val in zip(*(as_list(o[i]) for i in (1, 2, 5, 6, 8))):
+            out["frame_points"].append((str(n), str(pat), float(rd), float(val), dname(di)))
+    for o in rows("PointObj", "GetLoadForce"):
+        for n, pat, *f in zip(*(as_list(o[i]) for i in (1, 2, 5, 6, 7, 8, 9, 10))):
+            out["points"].append((str(n), str(pat), [float(x) for x in f]))
+    return out
+
+
+def _loads(p: PlotP, sap: Any, sw: str, u: dict, out: dict[str, Any], plan: "_Plan") -> None:
+    raw = read_loads_raw(sap)
+    pats_with = sorted({x[1] for k in raw for x in raw[k]})
+    pats = p.load_patterns or pats_with
+    allp = bridge.try_name_list(sap, ["LoadPatterns"])[0] or []
+    miss = [x for x in pats if x not in allp]
+    if miss:
+        raise CSIValidationError(f"Load patterns not defined: {miss}.", hint=f"Patterns: {allp[:40]}")
+    if not pats:
+        raise CSIValidationError("No loads are assigned in the model.")
+    geo = plan.geo()
+    stories = _stories(sap)
+    zof = {q["name"]: q["z"] for q in geo["points"]}
+    fz = {f["name"]: (f["z1"], f["z2"]) for f in geo["frames"]}
+    az = {a["name"]: (a["z_min"], a["z_max"]) for a in geo["areas"]}
+    plan_on = p.grids
+    for pat in pats:
+        per: dict[float, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+        off = 0
+        for n, pt, val, di in raw["areas"]:
+            if pt == pat and n in az:
+                if abs(az[n][1] - az[n][0]) < 1e-6:
+                    per[round(az[n][0], 3)]["areas"].append((n, val, di))
+                else:
+                    off += 1
+        for n, pt, r1, r2, v1, v2, di in raw["frames"]:
+            if pt == pat and n in fz:
+                if abs(fz[n][1] - fz[n][0]) < 1e-6:
+                    per[round(fz[n][0], 3)]["frames"].append((n, r1, r2, v1, v2, di))
+                else:
+                    off += 1
+        for n, pt, rd, val, di in raw["frame_points"]:
+            if pt == pat and n in fz:
+                if abs(fz[n][1] - fz[n][0]) < 1e-6:
+                    per[round(fz[n][0], 3)]["frame_points"].append((n, rd, val, di))
+                else:
+                    off += 1
+        for n, pt, f in raw["points"]:
+            if pt == pat and n in zof:
+                txt = ", ".join(f"{k} {dg._fmt(x)}" for k, x in zip(("F1", "F2", "F3", "M1", "M2", "M3"), f)
+                                if abs(x) > 1e-12)
+                per[round(zof[n], 3)]["points"].append((n, txt or "0"))
+        if off:
+            out["skipped"].append((f"loads {pat}", f"{off} loads on walls / columns (not horizontal) are not drawn "
+                                                   "in plan"))
+        if not per:
+            out["skipped"].append((f"loads {pat}", "no loads in this pattern"))
+        for z in sorted(per, reverse=True):
+            if not _wanted(p.levels, stories, z):
+                continue
+            where = _level_name(stories, z)
+            if len(out["files"]) >= p.max_plots:
+                out["skipped"].append((f"loads {pat} - {where}", f"max_plots {p.max_plots} reached"))
+                continue
+            d, (na, nf, npt) = dg.load_plan(geo, z, per[z], W, H, plan.overlay(z) if plan_on else None)
+            title = f"Loads {pat} - {where} ({u['force']}, {u['length']})"
+            _title(d, title)
+            out["files"].append({"path": _save(d, f"{sw}_loads_{pat}_{where}"), "title": title,
+                                 "component": pat, "where": where, "loaded_areas": na, "loaded_frames": nf,
+                                 "loaded_points": npt})
+
+
 # --------------------------------------------------------------------------- action
 
 @action("plot_results", "Pictures (PNG files) of the results for one load case or combination, drawn from the "
@@ -657,7 +755,7 @@ def _soil(p: PlotP, sap: Any, sw: str, cases, combos, u, out: dict[str, Any], pl
         options={"plot": {"strip_forces": "EF", "punching": "EF"}})
 def plot_results(p: PlotP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
-    cases, combos = _selection(sap, [p.load_case_or_combo]) if p.plot != "punching" else ([], [])
+    cases, combos = _selection(sap, [p.load_case_or_combo]) if p.plot not in ("punching", "loads") else ([], [])
     out: dict[str, Any] = {"software": p.software, "plot": p.plot, "load_case_or_combo": p.load_case_or_combo,
                            "components": p.components, "envelope_value": p.envelope_value,
                            "units": describe_units(p.units), "files": [], "skipped": []}
@@ -675,6 +773,8 @@ def plot_results(p: PlotP) -> dict[str, Any]:
             _punching(p, sap, p.software, out, plan)
         elif p.plot == "soil_pressure":
             _soil(p, sap, p.software, cases, combos, u, out, plan)
+        elif p.plot == "loads":
+            _loads(p, sap, p.software, u, out, plan)
         else:
             _strips(p, sap, p.software, cases, combos, u, out, plan)
     out["folder"] = str(safety.output_root() / "plots")

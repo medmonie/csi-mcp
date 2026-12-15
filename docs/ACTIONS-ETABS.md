@@ -146,6 +146,16 @@ List the codes the program offers for code response-spectrum functions, or for o
 |---|---|---|---|
 | `code` |  | `None` | a code to describe; omitted = the list of codes |
 
+### `check_model`
+
+Check the model geometry (the programs' Check Model is not in their API): duplicate joints, free joints, zero-length / duplicate / overlapping frames, crossing frames and joints on frame spans or area edges without a joint (junctions; says whether the analysis mesh connects them), duplicate / degenerate / warped / badly shaped areas. Changes nothing; fix_model applies the fixes.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `tolerance` |  | `None` | joints closer than this are duplicates, and a joint this close to a frame / area edge lies on it (length units); default the model's merge tolerance |
+| `slender_aspect` |  | `10.0` | areas with a longer / shorter edge ratio above this are listed as badly shaped (default 10) |
+
 ### `get_analysis_elements`
 
 Map the analysis model to the objects: which mesh elements (points, areas) belong to which object, with the element's points for areas. Needs the analysis model (run_analysis first). Frame elements have no API (their results give the element names).
@@ -225,7 +235,8 @@ Pictures (PNG files) of the results for one load case or combination, drawn from
 
 | parameter | required | default | description |
 |---|---|---|---|
-| `plot` | yes |  | slab_contours: horizontal shells (floors / slabs) per level \| wall_contours: vertical shells per wall plane \| strip_forces: design-strip force diagrams per level and layer \| frame_forces: frame P / V / M diagrams per elevation (grid line) \| slab_deflection: contour of the slab joints' displacement (Uz, the deformed shape in plan) per level\| punching: punching shear critical perimeters and D/C ratios per level, from the program's slab design (run_design concrete_slab first) \| soil_pressure: contour of the soil pressure under mats / footings on area springs per level (compression negative, as the programs; uplift / tension outlined in red), from the program's 'Soil Pressures' table (one of: slab_contours, wall_contours, strip_forces, frame_forces, slab_deflection, punching, soil_pressure) |
+| `plot` | yes |  | slab_contours: horizontal shells (floors / slabs) per level \| wall_contours: vertical shells per wall plane \| strip_forces: design-strip force diagrams per level and layer \| frame_forces: frame P / V / M diagrams per elevation (grid line) \| slab_deflection: contour of the slab joints' displacement (Uz, the deformed shape in plan) per level\| punching: punching shear critical perimeters and D/C ratios per level, from the program's slab design (run_design concrete_slab first) \| soil_pressure: contour of the soil pressure under mats / footings on area springs per level (compression negative, as the programs; uplift / tension outlined in red), from the program's 'Soil Pressures' table \| loads: the input loads of each load pattern per level in plan (area uniform loads by value, frame distributed / point loads, joint loads), as the programs' load assign display (one of: slab_contours, wall_contours, strip_forces, frame_forces, slab_deflection, punching, soil_pressure, loads) |
+| `load_patterns` |  | `None` | loads: the load patterns to draw (default every pattern that has loads) |
 | `load_case_or_combo` |  | `None` | the load case or combination to plot (one); not used by punching (the design combinations govern) |
 | `components` |  | `None` | what to plot, one picture each. Shells: F11 F22 F12 FMax FMin FVM M11 M22 M12 MMax MMin V13 V23 VMax (forces and moments per length; default M11, M22 for slabs, F22 for walls). Strips: M3 V2 P T M2 V3 (default M3). Frames: bending (the in-plane moment, default) P V2 V3 T M2 M3. Deflection: Uz (default) Ux Uy. Punching: ratio. Soil pressure: pressure |
 | `levels` |  | `None` | plans (slab_contours, slab_deflection, strip_forces, punching): story names or elevations to plot (default: every level, up to max_plots) |
@@ -324,7 +335,7 @@ Report of the model and its results built from the program's data, as PDF, Word 
 | `diagrams` |  | `None` | views in the diagrams section: overview (3-D) \| plans (per story / level) \| elevations (per grid line) \| loads (per load pattern); default all (one of: overview, plans, elevations, loads) |
 | `diagram_patterns` |  | `None` | load patterns to draw; default every pattern that has loads assigned (up to 20) |
 | `max_plans` |  | `12` | most plans / elevations drawn, the busiest first (default 12 each) |
-| `plots` |  | `None` | plot_results pictures to put in the report (plots section), each {plot, load_case_or_combo, components, levels}: slab / wall contours, strip forces, frame forces, slab deflection, punching, soil pressure - the same pictures plot_results draws, with grid lines and supports Fields: `plot` a plot_results picture kind (see plot_results) (one of: slab_contours, wall_contours, strip_forces, frame_forces, slab_deflection, punching, soil_pressure); `load_case_or_combo?` case or combination (not for punching); `components?` as plot_results components; `levels?` as plot_results levels |
+| `plots` |  | `None` | plot_results pictures to put in the report (plots section), each {plot, load_case_or_combo, components, levels}: slab / wall contours, strip forces, frame forces, slab deflection, punching, soil pressure - the same pictures plot_results draws, with grid lines and supports Fields: `plot` a plot_results picture kind (see plot_results) (one of: slab_contours, wall_contours, strip_forces, frame_forces, slab_deflection, punching, soil_pressure, loads); `load_patterns?` loads: the load patterns; `load_case_or_combo?` case or combination (not for punching); `components?` as plot_results components; `levels?` as plot_results levels |
 | `table_keys` |  | `None` | database tables to include (exact keys from list_available_tables) |
 | `load_cases_or_combos` |  | `None` | cases / combinations for tables and results; default all |
 | `max_rows_per_table` |  | `200` | rows per table in the PDF (default 200); longer tables also go in full to a CSV next to the PDF |
@@ -666,6 +677,7 @@ Create (or with replace change) a rigid or semi-rigid diaphragm and assign it to
 | `semi_rigid` |  | `False` | false: rigid (default) \| true: semi-rigid |
 | `points` |  | `[]` | points to assign it to |
 | `areas` |  | `[]` | areas (floors) to assign it to |
+| `floors` |  | `None` | assign it to every horizontal (floor) area of these stories ('all' = every level with floors) |
 | `replace` |  | `False` | change an existing diaphragm's type |
 
 ### `set_auto_seismic`
@@ -827,6 +839,24 @@ Create or change a nonlinear staged-construction load case: stages with duration
 | `initial_case` |  | `None` | start from the end of this nonlinear case |
 | `time_dependent_material` |  | `False` | include time-dependent material behaviour (creep, shrinkage, aging) of materials made time dependent (set_material_time_dependence- ETABS has no typed setter for that); stage durations then matter |
 | `replace` |  | `False` | change an existing case |
+
+### `modify_load_case`
+
+Change an existing load case in place, keeping what is not named: scale factors of its load patterns (add / remove patterns) or of its spectrum / history loads, the analysis type linear <-> nonlinear static with its loads, P-Delta and initial case, the design load type (dead, live ...) and the name. Answers with the case before and after.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `name` | yes |  | an existing load case |
+| `factors` |  | `None` | scale factors to set: static cases {load pattern: factor} (a pattern not in the case is added); response spectrum {direction U1 / U2 / U3: factor}; linear modal history {load pattern or direction: factor}; from the user |
+| `remove` |  | `None` | static cases: load patterns to take out of the case |
+| `analysis_type` |  | `None` | change a static case's analysis type, keeping its loads (one of: linear_static, nonlinear_static) |
+| `geometric_nonlinearity` |  | `None` | nonlinear static: none \| p_delta (one of: none, p_delta) |
+| `initial_case` |  | `None` | nonlinear static: start from the end of this nonlinear case ('' = zero initial conditions) |
+| `design_type` |  | `None` | the load type design uses for the case: dead \| superdead \| live \| reducelive \| quake \| wind \| snow \| other \| move \| temperature \| rooflive \| notional \| patternlive \| prestressfinal \| prestresstransfer \| program_default (one of: dead, superdead, live, reducelive, quake, wind, snow, other, move, temperature, rooflive, notional, patternlive, prestressfinal, prestresstransfer) |
+| `new_name` |  | `None` | rename the case |
 
 ### `set_frame_rebar`
 
@@ -1352,7 +1382,7 @@ Delete frames, areas, links (names or a group); points are deleted only when not
 
 ### `assign_pier_spandrel`
 
-Assign a pier or spandrel label (made if missing) to wall areas and / or frames, so ETABS reports pier / spandrel forces and designs them. Answers with the labels read back.
+Assign a pier or spandrel label (made if missing) to wall areas and / or frames, so ETABS reports pier / spandrel forces and designs them; auto labels the walls as piers by plan line. Answers with the labels read back.
 
 | parameter | required | default | description |
 |---|---|---|---|
@@ -1364,6 +1394,7 @@ Assign a pier or spandrel label (made if missing) to wall areas and / or frames,
 | `areas` |  | `[]` | wall / spandrel areas |
 | `frames` |  | `[]` | frames |
 | `multi_story` |  | `False` | spandrel only: multi-story |
+| `auto` |  | `False` | pier only: label the walls (the areas given, or every vertical area) automatically - walls in one vertical plane whose plan lines overlap form one pier over the stories; labels are label + 1, 2 ... (e.g. P1, P2), in order of X then Y |
 
 ### `create_links`
 
@@ -1850,6 +1881,19 @@ Save, run the analysis of every case set to run, and report runtime, the status 
 | `save_before_run` |  | `True` | save the model first (default true) |
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+
+### `fix_model`
+
+Apply chosen fixes for check_model's findings: merge duplicate joints, delete free joints, zero-length frames, duplicate frames / areas and degenerate areas, split frames at junctions, edge constraints. Deletions are opt-in, fix by fix; run with dry_run first and show the user. Checks again after and answers with the counts before and after.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `fixes` | yes |  | merge_duplicate_joints (SAP2000: the program's merge; ETABS / SAFE: frames reconnected to the joint kept) \| delete_free_joints (only joints with no restraint, spring or load) \| delete_zero_length_frames \| delete_duplicate_frames / delete_duplicate_areas (the later copy, only when it has the same section / property) \| delete_degenerate_areas \| split_frames_at_junctions (frames divided where joints lie on them or other frames cross them, so they connect) \| edge_constraints (areas with joints on their edges get an edge constraint) (one of: merge_duplicate_joints, delete_free_joints, delete_zero_length_frames, delete_duplicate_frames, delete_duplicate_areas, delete_degenerate_areas, split_frames_at_junctions, edge_constraints) |
+| `tolerance` |  | `None` | as check_model (length units) |
 
 ### `set_solver_options`
 

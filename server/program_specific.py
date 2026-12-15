@@ -168,7 +168,45 @@ class DiaphragmP(_EditNoUnitsP):
     semi_rigid: bool = Field(default=False, description="false: rigid (default) | true: semi-rigid")
     points: list[str] = Field(default=[], max_length=MAX, description="points to assign it to")
     areas: list[str] = Field(default=[], max_length=MAX, description="areas (floors) to assign it to")
+    floors: list[str] | None = Field(default=None, max_length=200, description=(
+        "assign it to every horizontal (floor) area of these stories ('all' = every level with floors)[[S:; SAP2000: "
+        "levels by elevation in the present units, and one constraint per level, named <name>_<elevation>, since "
+        "one diaphragm constraint would tie the floors together]]"))
     replace: bool = Field(default=False, description="change an existing diaphragm's type")
+
+
+def floor_areas(sap: Any, sw: str, floors: list[str]) -> dict[str, tuple[float, list[str]]]:
+    """{level name: (elevation, horizontal areas)} for the floors asked ('all' = every level with floors)."""
+    from model_read import read_areas
+    by_z: dict[float, list[str]] = {}
+    for a in read_areas(sap, sw):
+        if abs(a["z_max"] - a["z_min"]) < 1e-6:
+            by_z.setdefault(round(a["z_min"], 4), []).append(a["name"])
+    names: dict[float, str] = {}
+    if sw != "SAP2000":
+        o = _try(sap, "Story.GetStories_2")
+        if o:
+            names[round(float(o[0]), 4)] = "Base"
+            names.update({round(float(e), 4): str(n).strip() for n, e in zip(as_list(o[2]), as_list(o[3]))})
+    levels = {names.get(z, f"{z:g}"): (z, ar) for z, ar in sorted(by_z.items())}
+    want = [f.strip() for f in floors]
+    if any(f.lower() == "all" for f in want):
+        return levels
+    out, missing = {}, []
+    for f in want:
+        hit = next((k for k in levels if k.lower() == f.lower()), None)
+        if hit is None:
+            try:
+                hit = next((k for k, (z, _) in levels.items() if abs(z - float(f)) < 1e-3), None)
+            except ValueError:
+                hit = None
+        if hit is None:
+            missing.append(f)
+        else:
+            out[hit] = levels[hit]
+    if missing:
+        raise CSIValidationError(f"No floor areas at {missing}.", hint=f"Levels with floors: {list(levels)[:40]}")
+    return out
 
 
 def _sap_diaphragm(p: DiaphragmP) -> dict[str, Any]:
@@ -178,6 +216,8 @@ def _sap_diaphragm(p: DiaphragmP) -> dict[str, Any]:
     if p.semi_rigid:
         raise CSIValidationError("SAP2000 diaphragm constraints are rigid only.",
                                  hint="Leave semi_rigid false, or model the floor's in-plane stiffness with shells.")
+    if p.floors:
+        return _sap_floor_diaphragms(p, sap)
     have = bridge.try_name_list(sap, ["ConstraintDef"])[0] or []
     exists = p.name in have
     if exists and not p.replace:
@@ -210,6 +250,39 @@ def _sap_diaphragm(p: DiaphragmP) -> dict[str, Any]:
             "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 
+def _sap_floor_diaphragms(p: DiaphragmP, sap: Any) -> dict[str, Any]:
+    levels = floor_areas(sap, "SAP2000", p.floors or [])
+    have = set(bridge.try_name_list(sap, ["ConstraintDef"])[0] or [])
+    plan_lv = {}
+    for lv, (z, ars) in levels.items():
+        name = p.name if len(levels) == 1 else f"{p.name}_{z:g}"
+        joints = list(dict.fromkeys(str(j) for a in ars
+                                    for j in api_call("AreaObj.GetPoints", sap.AreaObj.GetPoints, a)[1]))
+        joints = list(dict.fromkeys(joints + [str(x) for x in p.points]))
+        plan_lv[lv] = {"constraint": name, "existed": name in have, "areas": len(ars), "joints": joints}
+    clash = [v["constraint"] for v in plan_lv.values() if v["existed"]]
+    if clash and not p.replace:
+        raise CSIValidationError(f"Constraints exist: {clash}", hint="replace: true reassigns them.")
+    plan = {"levels": {k: {**v, "joints": len(v["joints"])} for k, v in plan_lv.items()},
+            "note": "SAP2000: a rigid diaphragm constraint about Z per level on the floor areas' corner joints."}
+    if p.dry_run:
+        return _dry(plan, model_locked=bridge.is_locked(sap))
+    snap, was_locked = _start_edit(p, sap, "before_diaphragm", "define diaphragms")
+    back = {}
+    for lv, v in plan_lv.items():
+        api_call("ConstraintDef.SetDiaphragm", sap.ConstraintDef.SetDiaphragm, v["constraint"], 3, "Global")
+        for j in v["joints"]:
+            api_call(f"PointObj.SetConstraint('{j}')", sap.PointObj.SetConstraint, j, v["constraint"], 0, True)
+        ok = 0
+        for j in v["joints"]:
+            o = _try(sap, "PointObj.GetConstraint", j, 0, [], [], 0) or [0, [], []]
+            ok += v["constraint"] in [str(c) for c in (o[2] if len(o) > 2 else [])]
+        if ok != len(v["joints"]):
+            raise CSIReadBackError(f"Level {lv}: {len(v['joints']) - ok} joints read back without {v['constraint']}.")
+        back[lv] = {"constraint": v["constraint"], "joints_with_diaphragm": ok}
+    return {**plan, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
+
+
 @action("define_diaphragm", "Create (or with replace change) a rigid or semi-rigid diaphragm and assign it to points "
         "and / or floor areas[[S: (SAP2000: a rigid diaphragm constraint about Z on the joints; areas give their "
         "corner joints)]]. Answers with the diaphragm and assignments read back.", "Definitions", "edit",
@@ -227,11 +300,18 @@ def define_diaphragm(p: DiaphragmP) -> dict[str, Any]:
         raise CSIValidationError(f"Diaphragm '{twin}' exists (names differ only in case).")
     pts = _targets(sap, "PointObj", p.points, None, "points") if p.points else []
     ars = _targets(sap, "AreaObj", p.areas, None, "areas") if p.areas else []
-    plan = {"name": p.name, "semi_rigid": p.semi_rigid, "existed": exists, "points": len(pts), "areas": len(ars)}
+    lv = floor_areas(sap, p.software, p.floors) if p.floors else {}
+    ars = list(dict.fromkeys(ars + [a for _, (z, al) in lv.items() for a in al]))
+    if not (pts or ars):
+        raise CSIValidationError("Give points, areas and / or floors to assign the diaphragm to.")
+    plan = {"name": p.name, "semi_rigid": p.semi_rigid, "existed": exists, "points": len(pts), "areas": len(ars),
+            **({"floors": {k: len(v[1]) for k, v in lv.items()}} if lv else {})}
     if p.dry_run:
         return _dry(plan, model_locked=bridge.is_locked(sap))
     snap, was_locked = _start_edit(p, sap, "before_diaphragm", "define a diaphragm")
-    api_call("Diaphragm.SetDiaphragm", sap.Diaphragm.SetDiaphragm, p.name, p.semi_rigid)
+    cur = _try(sap, "Diaphragm.GetDiaphragm", p.name) if exists else None
+    if not exists or cur is None or bool(cur[0]) != p.semi_rigid:   # measured (ETABS 24): SetDiaphragm on an
+        api_call("Diaphragm.SetDiaphragm", sap.Diaphragm.SetDiaphragm, p.name, p.semi_rigid)  # existing one -> 1
     for n in pts:
         api_call(f"PointObj.SetDiaphragm('{n}')", sap.PointObj.SetDiaphragm, n, 3, p.name)
     for n in ars:
@@ -256,16 +336,55 @@ class PierSpandrelP(_EditNoUnitsP):
     areas: list[str] = Field(default=[], max_length=MAX, description="wall / spandrel areas")
     frames: list[str] = Field(default=[], max_length=MAX, description="frames")
     multi_story: bool = Field(default=False, description="spandrel only: multi-story")
+    auto: bool = Field(default=False, description=(
+        "pier only: label the walls (the areas given, or every vertical area) automatically - walls in one vertical "
+        "plane whose plan lines overlap form one pier over the stories; labels are label + 1, 2 ... (e.g. P1, P2), "
+        "in order of X then Y"))
 
     @model_validator(mode="after")
     def _some(self) -> "PierSpandrelP":
-        if not (self.areas or self.frames):
-            raise ValueError("give areas and / or frames")
+        if self.auto and self.kind != "pier":
+            raise ValueError("auto labels piers only")
+        if not (self.areas or self.frames or self.auto):
+            raise ValueError("give areas and / or frames, or auto")
         return self
 
 
+def auto_piers(walls: list[dict[str, Any]], tol: float = 1e-3) -> list[list[str]]:
+    """Group vertical walls (read_areas records) into piers: same plan line and overlapping plan extents."""
+    segs = []
+    for w in walls:
+        xy = [(c[0], c[1]) for c in w["coords"]]
+        a = min(xy)
+        b = max(xy, key=lambda q: (q[0] - a[0]) ** 2 + (q[1] - a[1]) ** 2)
+        L = ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5
+        if L > tol:
+            segs.append((w["name"], a, b, L))
+    parent = {s[0]: s[0] for s in segs}
+
+    def find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for i, (n1, a, b, L) in enumerate(segs):
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        for n2, c, d, _ in segs[i + 1:]:
+            off = [abs((q[0] - a[0]) * uy - (q[1] - a[1]) * ux) for q in (c, d)]
+            if max(off) > tol:
+                continue
+            t = sorted(((q[0] - a[0]) * ux + (q[1] - a[1]) * uy) for q in (c, d))
+            if min(L, t[1]) - max(0.0, t[0]) > tol:
+                parent[find(n2)] = find(n1)
+    groups: dict[str, list[str]] = {}
+    for n, *_ in segs:
+        groups.setdefault(find(n), []).append(n)
+    start = {s[0]: s[1] for s in segs}
+    return sorted(groups.values(), key=lambda g: min((round(start[n][0], 3), round(start[n][1], 3)) for n in g))
+
+
 @action("assign_pier_spandrel", "Assign a pier or spandrel label (made if missing) to wall areas and / or frames, so "
-        "ETABS reports pier / spandrel forces and designs them. Answers with the labels read back.", "Objects",
+        "ETABS reports pier / spandrel forces and designs them; auto labels the walls as piers by plan line. Answers with the labels read back.", "Objects",
         "edit", PierSpandrelP, programs="E")
 def assign_pier_spandrel(p: PierSpandrelP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
@@ -273,6 +392,8 @@ def assign_pier_spandrel(p: PierSpandrelP) -> dict[str, Any]:
     have = bridge.try_name_list(sap, [coll])[0] or []
     ars = _targets(sap, "AreaObj", p.areas, None, "areas") if p.areas else []
     frs = _targets(sap, "FrameObj", p.frames, None, "frames") if p.frames else []
+    if p.auto:
+        return _auto_piers(p, sap, have, ars)
     plan = {"kind": p.kind, "label": p.label, "label_existed": p.label in have, "areas": len(ars), "frames": len(frs)}
     if p.dry_run:
         return _dry(plan, model_locked=bridge.is_locked(sap))
@@ -295,6 +416,35 @@ def assign_pier_spandrel(p: PierSpandrelP) -> dict[str, Any]:
     if wrong:
         raise CSIReadBackError(f"Objects read back with another {p.kind} label: {wrong}")
     return {**plan, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
+
+
+def _auto_piers(p: PierSpandrelP, sap: Any, have: list[str], given: list[str]) -> dict[str, Any]:
+    from model_read import read_areas
+    walls = [a for a in read_areas(sap, p.software) if (not given or a["name"] in given)
+             and a["z_max"] - a["z_min"] > 1e-6 and len({(round(c[0], 4), round(c[1], 4)) for c in a["coords"]}) <= 2]
+    if not walls:
+        raise CSIValidationError("No vertical wall areas to label.")
+    groups = auto_piers(walls)
+    labels = {f"{p.label}{i + 1}": g for i, g in enumerate(groups)}
+    plan = {"kind": "pier", "auto": True, "walls": len(walls), "piers": {k: len(v) for k, v in labels.items()},
+            "labels_existing": sorted(k for k in labels if k in have)}
+    if p.dry_run:
+        return _dry({**plan, "walls_per_pier": {k: v[:30] for k, v in list(labels.items())[:60]}},
+                    model_locked=bridge.is_locked(sap))
+    snap, was_locked = _start_edit(p, sap, "before_pier", "assign pier labels")
+    wrong = {}
+    for lab, names in labels.items():
+        if lab not in have:
+            api_call("PierLabel.SetPier", sap.PierLabel.SetPier, lab)
+        for n in names:
+            api_call(f"AreaObj.SetPier('{n}')", sap.AreaObj.SetPier, n, lab)
+            g = _try(sap, "AreaObj.GetPier", n)
+            if not g or str(g[0]) != lab:
+                wrong[n] = g[0] if g else None
+    if wrong:
+        raise CSIReadBackError(f"Walls read back with another pier label: {dict(list(wrong.items())[:20])}")
+    return {**plan, "walls_per_pier": {k: v[:30] for k, v in list(labels.items())[:60]},
+            "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
 
 
 # --------------------------------------------------------------------------- automatic seismic loads

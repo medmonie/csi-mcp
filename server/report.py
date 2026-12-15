@@ -43,7 +43,8 @@ RESULT_TYPES = ("base_reactions", "story_drifts", "modal_periods", "joint_displa
 
 class ReportPlot(Params):
     plot: Literal["slab_contours", "wall_contours", "strip_forces", "frame_forces", "slab_deflection", "punching",
-                  "soil_pressure"] = Field(description="a plot_results picture kind (see plot_results)")
+                  "soil_pressure", "loads"] = Field(description="a plot_results picture kind (see plot_results)")
+    load_patterns: list[str] | None = Field(default=None, max_length=40, description="loads: the load patterns")
     load_case_or_combo: str | None = Field(default=None, description="case or combination (not for punching)")
     components: list[str] | None = Field(default=None, max_length=8, description="as plot_results components")
     levels: list[str] | None = Field(default=None, max_length=50, description="as plot_results levels")

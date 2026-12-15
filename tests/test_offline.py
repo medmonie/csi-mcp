@@ -42,7 +42,7 @@ def test_catalogue_and_help():
         assert f"- {name}" in text
     # the description names every action with one line; parameters are in help (audit 30 Nov M4, done 5 Dec)
     assert "allow_unlock?" not in text and "(software" not in text and "DESIGN: Claude never chooses" in text
-    assert "params.topic" in text and len(text) < 22_000
+    assert "params.topic" in text and len(text) < 23_000
     for line in text.split("READ ACTIONS")[1].splitlines():
         assert len(line) < 200, line
     h = call("help", {"topic": "assign_point_or_frame_load"})
