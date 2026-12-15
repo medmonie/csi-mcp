@@ -209,6 +209,21 @@ Diagnostics from the solver's log next to the model (<model>.LOG / .OUT): stabil
 | `model_path` |  | `None` | a saved model file; default the open model |
 | `max_lines` |  | `60` | most warning / info lines returned (default 60) |
 
+### `plot_results`
+
+Pictures (PNG files) of the results for one load case or combination, drawn from the program's own results with its contour colours: slab contours per level and wall contours per plane (shell F11 ... V23, e.g. M11 / M22 moments, V13 / V23 shears, F11 / F22 axial), design strip force diagrams (M3, V2, P) per level, frame axial / shear / moment diagrams per elevation. The CSI API cannot export the program's own displays, so these are drawn by the MCP. Answers with the file paths, the value range of each picture and what was skipped.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `plot` | yes |  | slab_contours: horizontal shells (floors / slabs) per level \| wall_contours: vertical shells per wall plane \| strip_forces: design-strip force diagrams per level and layer \| frame_forces: frame P / V / M diagrams per elevation (grid line) (one of: slab_contours, wall_contours, strip_forces, frame_forces) |
+| `load_case_or_combo` | yes |  | the load case or combination to plot (one) |
+| `components` |  | `None` | what to plot, one picture each. Shells: F11 F22 F12 FMax FMin FVM M11 M22 M12 MMax MMin V13 V23 VMax (forces and moments per length; default M11, M22 for slabs, F22 for walls). Strips: M3 V2 P T M2 V3 (default M3). Frames: bending (the in-plane moment, default) P V2 V3 T M2 M3 |
+| `levels` |  | `None` | slab_contours / strip_forces: story names or elevations to plot (default: every level, up to max_plots) |
+| `envelope_value` |  | `absmax` | combinations / cases with several values per point (envelopes, steps): the larger magnitude (default), the maximum or the minimum (one of: absmax, max, min) |
+| `contour_averaging` |  | `program_default` | contours: program_default (ETABS / SAFE: not averaged; SAP2000: averaged at all joints) \| joints \| none (one of: program_default, joints, none) |
+| `max_plots` |  | `12` | pictures at most (levels / planes x components) |
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+
 ### `get_design_settings`
 
 The design set-up the model holds for one design kind: the code (as set in the model), design combinations, design groups, whether results exist, and the code's preferences (the program's own table and field names, e.g. phi factors, deflection limits, seismic design category). Read this before running design and state the code in answers.

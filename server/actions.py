@@ -1006,6 +1006,7 @@ import sap_objects  # noqa: E402,F401 - registers SAP2000 cables, solids, tendon
 import sap_analysis  # noqa: E402,F401 - registers staged construction, hinges, moving loads
 import results  # noqa: E402,F401 - registers the Phase 2 results actions
 import report  # noqa: E402,F401 - registers export_report (report.py builds on the actions above)
+import plots  # noqa: E402,F401 - registers plot_results (0.36.0, result pictures)
 import rebar  # noqa: E402,F401 - registers set_frame_rebar
 import sections  # noqa: E402,F401 - registers non-prismatic and Section Designer sections
 import excel_export  # noqa: E402,F401 - registers export_tables_to_excel
