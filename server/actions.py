@@ -34,6 +34,7 @@ from csi_bridge import (
     UnitPreset,
     COMError,
     api_call,
+    api_value,
     as_list,
     describe_units,
     has_v24_method,
@@ -115,7 +116,23 @@ class ConnectP(Params):
     model_path: str | None = Field(default=None, description="full path of an .edb / .sdb / .fdb to open after connecting")
     discard_open_model: bool = DISCARD
     program_path: str | None = Field(default=None, description="full path of the program .exe, to start one specific version")
+    process_id: int | None = Field(default=None, ge=1, description=(
+        "attach to this running instance (its process id) when several are open"))
+    host: str | None = Field(default=None, max_length=255, pattern=r"^[A-Za-z0-9.\-]+$", description=(
+        "another computer running CSiAPIService.exe: attach to (or with launch, start) the program there"))
+    port: int | None = Field(default=None, ge=1, le=65535, description="host: TCP port (default: the API's)")
+    window: Literal["show", "hide"] | None = Field(default=None, description="show or hide the program window")
+    active: bool | None = Field(default=None, description=(
+        "true registers this instance as the active one other API clients attach to; false undoes it"))
     dry_run: bool = DRY_RUN
+
+    @model_validator(mode="after")
+    def _where(self) -> "ConnectP":
+        if self.host and self.process_id:
+            raise ValueError("give host or process_id, not both")
+        if self.port and not self.host:
+            raise ValueError("port goes with host")
+        return self
 
 
 class OpenSaveP(Params):
@@ -384,9 +401,15 @@ def list_programs(_: NoParams) -> dict[str, Any]:
     return {"programs": out, "com_available": COM_AVAILABLE}
 
 
-@action("connect", "Attach to the running program, or start it (launch=true), optionally opening a model. Reads attach "
-        "by themselves; use this to start a program or open a file.", "Session", "edit", ConnectP, long_running=True)
+@action("connect", "Attach to the running program, or start it (launch=true), optionally opening a model; or a given "
+        "instance (process id) or one on another computer (host); show / hide its window. Reads attach by themselves.",
+        "Session", "edit",
+        ConnectP, long_running=True)
 def connect(p: ConnectP) -> dict[str, Any]:
+    if p.dry_run and (p.host or p.process_id):
+        return _dry({"action": ("start the program on " if p.launch else "attach to the program on ") + str(p.host)
+                     if p.host else f"attach to the instance with process id {p.process_id}",
+                     "open_model": p.model_path, "window": p.window, "active": p.active})
     if p.dry_run:
         try:
             running = _status_core(p.software, counts=False)
@@ -395,9 +418,33 @@ def connect(p: ConnectP) -> dict[str, Any]:
                          "open_model": p.model_path}, running=False)
         return _dry({"action": "use the running program", "open_model": p.model_path}, running=running,
                     **_closes(p.software, p.model_path))
-    bridge.connect(p.software, launch_if_not_running=p.launch, visible=p.visible, model_path=p.model_path,
-                   program_path=p.program_path, discard_open_model=p.discard_open_model)
-    return get_model_status(SoftwareP(software=p.software))
+    if p.host or p.process_id:
+        bridge.connect_instance(p.software, host=p.host, port=p.port, process_id=p.process_id, launch=p.launch)
+        if p.model_path:
+            bridge.open_model(p.software, p.model_path, discard_open_model=p.discard_open_model)
+    else:
+        bridge.connect(p.software, launch_if_not_running=p.launch, visible=p.visible, model_path=p.model_path,
+                       program_path=p.program_path, discard_open_model=p.discard_open_model)
+    obj = bridge.connection(p.software).api_object
+    sap2000 = bridge.connection(p.software).software == "SAP2000"
+    if p.window:
+        # measured Dec 2026: SAP2000 27.1 Unhide / Hide answer 1 when the window already is so, and Visible() tells
+        # the truth; ETABS 24 / SAFE 24 answer 0 either way and Visible() reads true even while hidden
+        shown = bool(api_value("Visible", obj.Visible)) if sap2000 else None
+        if p.window == "show" and shown is not True:
+            api_call("Unhide", obj.Unhide)
+        elif p.window == "hide" and shown is not False:
+            api_call("Hide", obj.Hide)
+    if p.active is not None:
+        api_call("SetAsActiveObject" if p.active else "UnsetAsActiveObject",
+                 obj.SetAsActiveObject if p.active else obj.UnsetAsActiveObject)
+    out = get_model_status(SoftwareP(software=p.software))
+    if sap2000:
+        with contextlib.suppress(Exception):
+            out["window_visible"] = bool(obj.Visible())
+    elif p.window:
+        out["window"] = p.window + " (the program does not report its window state)"
+    return out
 
 
 @action("disconnect", "Release the connection; optionally close the program (ask the user first).", "Session", "edit",
@@ -431,6 +478,8 @@ def _status_core(software: str, counts: bool = True) -> dict[str, Any]:
         "units": describe_units(bridge.present_units(sap)),
         "model_locked": bridge.is_locked(sap),
     }
+    with contextlib.suppress(Exception):
+        out["api_version"] = float(conn.api_object.GetOAPIVersionNumber())
     if counts:
         c = {
             "points": bridge.count(sap, "PointObj"),
@@ -1083,6 +1132,7 @@ import cases_edit  # noqa: E402,F401 - registers modify_load_case (0.36.0)
 import nonuniform  # noqa: E402,F401 - registers assign_nonuniform_area_load (0.36.0)
 import housekeeping  # noqa: E402,F401 - coverage plan phase 1 (0.36.0)
 import objects_p2  # noqa: E402,F401 - coverage plan phase 2: assign_object_extras (0.36.0)
+import objects_p3  # noqa: E402,F401 - coverage plan phase 3: identity, mesh edits, SAP2000 extras (0.36.0)
 import rebar  # noqa: E402,F401 - registers set_frame_rebar
 import sections  # noqa: E402,F401 - registers non-prismatic and Section Designer sections
 import excel_export  # noqa: E402,F401 - registers export_tables_to_excel

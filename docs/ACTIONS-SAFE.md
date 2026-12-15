@@ -157,11 +157,13 @@ Check the model geometry (the programs' Check Model is not in their API): duplic
 
 ### `get_analysis_elements`
 
-Map the analysis model to the objects: which mesh elements (points, areas) belong to which object, with the element's points for areas. Needs the analysis model (run_analysis first). Frame elements have no API (their results give the element names).
+Map the analysis model to the objects (mesh QA): which mesh elements (points, areas, lines) belong to which object, with their points, and on request each element's property, local axes, transformation, modifiers, releases, offsets, thickness, connectivity, constraints and loads, plus counts. Needs the analysis model: run_analysis first.
 
 | parameter | required | default | description |
 |---|---|---|---|
-| `kind` |  | `points` | points \| areas - analysis-model elements of this kind (one of: points, areas) |
+| `kind` |  | `points` | points \| areas \| lines (frame elements) - analysis-model elements of this kind (one of: points, areas, lines) |
+| `details` |  | `[]` | per element, read also: property \| local_axes \| transformation \| modifiers \| material_overwrite \| material_temperature \| releases \| end_offsets \| insertion_point \| tc_limits \| pdelta_force \| offsets \| thickness \| frequency_dependent \| connectivity \| constraint \| spring_coupled \| coupled_spring \| merge_number \| cylindrical \| spherical \| loads (the element's own loads; with load_pattern only that pattern's). Which apply depends on the kind; others are listed as not_applicable (one of: property, local_axes, transformation, modifiers, material_overwrite, material_temperature, releases, end_offsets, insertion_point, tc_limits, pdelta_force, offsets, thickness, frequency_dependent, connectivity, constraint, spring_coupled, coupled_spring, merge_number, cylindrical, spherical, loads) |
+| `load_pattern` |  | `None` | loads: only this pattern; points: also counts of joint force / displacement loads in it |
 | `object_names` |  | `None` | only the elements of these objects; omitted = all |
 | `max_rows` |  | `200` | element rows returned (counts cover all) |
 
@@ -374,7 +376,7 @@ Database tables to one Excel workbook, a sheet per table (as the programs' Expor
 
 ### `connect`
 
-Attach to the running program, or start it (launch=true), optionally opening a model. Reads attach by themselves; use this to start a program or open a file.
+Attach to the running program, or start it (launch=true), optionally opening a model; or a given instance (process id) or one on another computer (host); show / hide its window. Reads attach by themselves.
 
 | parameter | required | default | description |
 |---|---|---|---|
@@ -383,6 +385,11 @@ Attach to the running program, or start it (launch=true), optionally opening a m
 | `model_path` |  | `None` | full path of an .edb / .sdb / .fdb to open after connecting |
 | `discard_open_model` |  | `False` | open: the program closes the model it has open WITHOUT saving; needed when one is open - ask the user first |
 | `program_path` |  | `None` | full path of the program .exe, to start one specific version |
+| `process_id` |  | `None` | attach to this running instance (its process id) when several are open |
+| `host` |  | `None` | another computer running CSiAPIService.exe: attach to (or with launch, start) the program there |
+| `port` |  | `None` | host: TCP port (default: the API's) |
+| `window` |  | `None` | show or hide the program window (one of: show, hide) |
+| `active` |  | `None` | true registers this instance as the active one other API clients attach to; false undoes it |
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 
 ### `disconnect`
@@ -1149,6 +1156,7 @@ Add points by coordinates (a point already at the place is reused, as in the pro
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
 | `points` | yes |  | points to add Fields: `xyz` [x, y, z] in the length unit of `units`; `name?` name for the new point; default: the program numbers it |
 | `restraint` |  | `None` | optional, for all of them: fixed \| pinned \| roller_z \| free, or six booleans [U1, U2, U3, R1, R2, R3] (true = restrained, global) (one of: fixed, pinned, roller_z, free) |
+| `coordinates` |  | `cartesian` | xyz given as cartesian [x, y, z] (one of: cartesian) |
 
 ### `create_frames`
 
@@ -1354,6 +1362,20 @@ Object assignments beyond the main actions: group membership of any object, spec
 | `radius` |  | `0.0` | curved: arc_planar_point_radius radius |
 | `segments` |  | `8` | curved: internal segments |
 | `fd_property` |  | `None` | frequency_dependent_property: the property or 'None' |
+
+### `edit_object_identity`
+
+Rename objects, set their GUID (blank = a new one), or select links, tendons by name.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `operation` | yes |  | rename \| set_guid \| select (links, tendons and others by name) (one of: rename, set_guid, select) |
+| `object_type` | yes |  | point \| frame \| area \| link \| tendon (one of: point, frame, area, link, tendon) |
+| `items` | yes |  | objects with their new name / GUID / edge Fields: `name` the object; `new_name?` rename: the new name; `guid?` set_guid: the GUID; '' = a new one; `edge?` select_edges: the area edge number |
+| `deselect` |  | `False` | select / select_edges: deselect instead |
 
 ### `assign_frame_advanced`
 
@@ -1661,6 +1683,23 @@ Reconnect a frame to two other existing points. Answers with the new end / corne
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
 | `frame` |  | `None` | the frame to reconnect |
 | `points` | yes |  | frame: [new I point, new J point] \| area: its new corner points in order |
+
+### `edit_mesh_objects`
+
+Edit object meshing: merge floors into one object with a user mesh. Answers with the result.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `operation` | yes |  | merge_to_user_mesh (two or more floors into one object with an internal user mesh) (one of: merge_to_user_mesh) |
+| `edges` |  | `None` | add_edge_points: the edges Fields: `area` the area; `edge` its edge number (1 = from its first to its second point) |
+| `area` |  | `None` | remove_points: the area |
+| `points` |  | `None` | remove_points: its points to remove |
+| `areas` |  | `None` | merge_to_user_mesh: the floors |
+| `solids` |  | `None` | divide_solids: the solids |
+| `divisions` |  | `[2, 2, 2]` | divide_solids: [n1 (faces 2-4), n2 (faces 1-3), n3 (faces 5-6)] |
 
 ### `divide_frames`
 

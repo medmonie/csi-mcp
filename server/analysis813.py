@@ -9,6 +9,12 @@ API (type libraries ETABS 23.2, SAP2000 27.1, SAFE 23.3, docs/api/*.json; not ye
 - Analysis-model elements: PointElm.GetNameList / GetObj(Name) -> object, object type; AreaElm.GetNameList /
   GetObj / GetPoints (all three); LinkElm and SolidElm (SAP2000 only). There is no FrameElm interface in any of
   the three type libraries, so frame elements are not mapped (their results carry the element name already).
+Coverage plan phase 3 (G22, Dec 2026, measured on ETABS 24 and SAP2000 27.1): LineElm (all three) and PlaneElm
+(SAP2000) map frame and plane elements too; GetObj of a line element answers object, object type and the relative
+distances of its ends along the object. Per-element reads answer return code 1 when nothing of that kind is
+assigned (SAP2000 LineElm.GetModifiers / GetReleases / GetInsertionPoint / GetTransformationMatrix on a plain
+frame), reported as null. PointElm.CountLoadForce / CountLoadDispl / CountConstraint take (Count, Name, LoadPat):
+Name '' = all elements. IsSpringCoupled answers return code 1 for an uncoupled spring.
 """
 from __future__ import annotations
 
@@ -17,7 +23,8 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import ALLOW_UNLOCK, DRY_RUN, SOFTWARE, Params, _dry, action, bridge
-from csi_bridge import CSIApiError, CSIError, CSIValidationError, COMError, Software, api_call, as_list
+from csi_bridge import (CSIApiError, CSIError, CSIValidationError, COMError, Software, api_call, api_value,
+                        as_list)
 
 SOLVER = {"standard": 0, "advanced": 1, "multithreaded": 2}
 PROCESS = {"auto": 0, "gui": 1, "separate": 2}
@@ -25,7 +32,76 @@ PROCESS = {"auto": 0, "gui": 1, "separate": 2}
 # object. Other codes are reported as numbers until measured.
 OBJ_TYPE = {1: "point", 3: "area"}
 ELM = {"points": ("PointElm", "ESF"), "areas": ("AreaElm", "ESF"), "links": ("LinkElm", "S"),
-       "solids": ("SolidElm", "S")}
+       "solids": ("SolidElm", "S"), "lines": ("LineElm", "ESF"), "planes": ("PlaneElm", "S")}
+# coverage plan phase 3 (G22): element details. detail -> {kind: (method, extra args after Name, programs)}
+_E = 0     # ItemTypeElm: the element itself
+DETAILS: dict[str, dict[str, tuple[str, tuple[Any, ...], str]]] = {
+    "property": {
+        "lines": ("LineElm.GetProperty", (), "ESF"), "areas": ("AreaElm.GetProperty", (), "ESF"),
+        "links": ("LinkElm.GetProperty", (), "S"), "planes": ("PlaneElm.GetProperty", (), "S"),
+        "solids": ("SolidElm.GetProperty", (), "S"),
+    },
+    "local_axes": {
+        "lines": ("LineElm.GetLocalAxes", (), "ESF"), "areas": ("AreaElm.GetLocalAxes", (), "ESF"),
+        "links": ("LinkElm.GetLocalAxes", (), "S"), "planes": ("PlaneElm.GetLocalAxes", (), "S"),
+        "solids": ("SolidElm.GetLocalAxes", (), "S"),
+    },
+    "transformation": {
+        "lines": ("LineElm.GetTransformationMatrix", (), "ESF"),
+        "areas": ("AreaElm.GetTransformationMatrix", (), "ESF"),
+        "links": ("LinkElm.GetTransformationMatrix", (), "S"),
+        "planes": ("PlaneElm.GetTransformationMatrix", (), "S"),
+        "solids": ("SolidElm.GetTransformationMatrix", (), "S"),
+    },
+    "modifiers": {"lines": ("LineElm.GetModifiers", (), "ESF"), "areas": ("AreaElm.GetModifiers", (), "ESF")},
+    "material_overwrite": {
+        "lines": ("LineElm.GetMaterialOverwrite", (), "ESF"), "areas": ("AreaElm.GetMaterialOverwrite", (), "ESF"),
+    },
+    "material_temperature": {
+        "lines": ("LineElm.GetMatTemp", (), "S"), "areas": ("AreaElm.GetMatTemp", (), "S"),
+        "planes": ("PlaneElm.GetMatTemp", (), "S"), "solids": ("SolidElm.GetMatTemp", (), "S"),
+    },
+    "releases": {"lines": ("LineElm.GetReleases", (), "ESF")},
+    "end_offsets": {"lines": ("LineElm.GetEndLengthOffset", (), "ESF")},
+    "insertion_point": {"lines": ("LineElm.GetInsertionPoint", (), "ESF")},
+    "tc_limits": {"lines": ("LineElm.GetTCLimits", (), "ESF")},
+    "pdelta_force": {"lines": ("LineElm.GetPDeltaForce", (), "S")},
+    "offsets": {"areas": ("AreaElm.GetOffsets", (), "ESF")},
+    "thickness": {"areas": ("AreaElm.GetThickness", (), "ESF")},
+    "frequency_dependent": {"links": ("LinkElm.GetPropertyFD", (), "S")},
+    "connectivity": {"points": ("PointElm.GetConnectivity", (), "ESF")},
+    "constraint": {"points": ("PointElm.GetConstraint", (_E,), "ESF")},
+    "spring_coupled": {"points": ("PointElm.IsSpringCoupled", (), "ESF")},
+    "coupled_spring": {"points": ("PointElm.GetSpringCoupled", (), "ESF")},
+    "merge_number": {"points": ("PointElm.GetMergeNumber", (), "S")},
+    "cylindrical": {"points": ("PointElm.GetCoordCylindrical", (0.0, 0.0, 0.0, "Global"), "S")},
+    "spherical": {"points": ("PointElm.GetCoordSpherical", (0.0, 0.0, 0.0, "Global"), "S")},
+}
+LOADS: dict[str, list[tuple[str, str]]] = {
+    "lines": [
+        ("LineElm.GetLoadDistributed", "ESF"), ("LineElm.GetLoadPoint", "ESF"), ("LineElm.GetLoadTemperature", "ESF"),
+        ("LineElm.GetLoadDeformation", "S"), ("LineElm.GetLoadGravity", "S"), ("LineElm.GetLoadStrain", "S"),
+        ("LineElm.GetLoadTargetForce", "S"),
+    ],
+    "areas": [
+        ("AreaElm.GetLoadUniform", "ESF"), ("AreaElm.GetLoadTemperature", "ESF"), ("AreaElm.GetLoadGravity", "S"),
+        ("AreaElm.GetLoadPorePressure", "S"), ("AreaElm.GetLoadStrain", "S"), ("AreaElm.GetLoadSurfacePressure", "S"),
+    ],
+    "points": [("PointElm.GetLoadDispl", "ESF")],
+    "links": [
+        ("LinkElm.GetLoadDeformation", "S"), ("LinkElm.GetLoadGravity", "S"), ("LinkElm.GetLoadTargetForce", "S"),
+    ],
+    "planes": [
+        ("PlaneElm.GetLoadGravity", "S"), ("PlaneElm.GetLoadPorePressure", "S"), ("PlaneElm.GetLoadRotate", "S"),
+        ("PlaneElm.GetLoadStrain", "S"), ("PlaneElm.GetLoadSurfacePressure", "S"),
+        ("PlaneElm.GetLoadTemperature", "S"), ("PlaneElm.GetLoadUniform", "S"),
+    ],
+    "solids": [
+        ("SolidElm.GetLoadGravity", "S"), ("SolidElm.GetLoadPorePressure", "S"), ("SolidElm.GetLoadStrain", "S"),
+        ("SolidElm.GetLoadSurfacePressure", "S"), ("SolidElm.GetLoadTemperature", "S"),
+    ],
+}
+LETTER = {"ETABS": "E", "SAP2000": "S", "SAFE": "F"}
 
 
 def read_solver(sap: Any) -> dict[str, Any]:
@@ -137,29 +213,43 @@ def delete_results(p: DeleteResultsP) -> dict[str, Any]:
 
 class ElmP(Params):
     software: Software = SOFTWARE
-    kind: Literal["points", "areas", "links", "solids"] = Field(default="points", description=(
-        "points | areas[[S: | links | solids]] - analysis-model elements of this kind"))
+    kind: Literal["points", "areas", "lines", "links", "solids", "planes"] = Field(default="points", description=(
+        "points | areas | lines (frame elements)[[S: | links | solids | planes]] - analysis-model elements of this "
+        "kind"))
+    details: list[Literal[tuple(DETAILS) + ("loads",)]] = Field(default=[], description=(  # type: ignore[valid-type]
+        "per element, read also: " + " | ".join(DETAILS) + " | loads (the element's own loads; with load_pattern "
+        "only that pattern's). Which apply depends on the kind; others are listed as not_applicable"))
+    load_pattern: str | None = Field(default=None, description=(
+        "loads: only this pattern; points: also counts of joint force / displacement loads in it"))
     object_names: list[str] | None = Field(default=None, max_length=5000, description=(
         "only the elements of these objects; omitted = all"))
     max_rows: int = Field(default=200, ge=1, le=20000, description="element rows returned (counts cover all)")
 
 
-@action("get_analysis_elements", "Map the analysis model to the objects: which mesh elements (points, areas[[S:, "
-        "links, solids]]) belong to which object, with the element's points for areas[[S: / links / solids]]. Needs the "
-        "analysis model (run_analysis first). Frame elements have no API (their results give the element names).",
-        "Analysis", "read", ElmP, options={"kind": {"links": "S", "solids": "S"}})
+@action("get_analysis_elements", "Map the analysis model to the objects (mesh QA): which mesh elements (points, "
+        "areas, lines[[S:, links, solids, planes]]) belong to which object, with their points, and on request each "
+        "element's property, local axes, transformation, modifiers, releases, offsets, thickness, connectivity, "
+        "constraints and loads, plus counts. Needs the analysis model: run_analysis first[[S: (or "
+        "create_analysis_model)]].",
+        "Analysis", "read", ElmP, options={"kind": {"links": "S", "solids": "S", "planes": "S"}})
 def get_analysis_elements(p: ElmP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     coll, progs = ELM[p.kind]
     obj = getattr(sap, coll, None)
     if obj is None:
         raise CSIValidationError(f"{coll} is not in {p.software}'s API.")
-    names = bridge.name_list(sap, coll)
+    try:
+        names = bridge.name_list(sap, coll)
+    except CSIApiError:      # an empty element list answers return code 1 (LineElm, SAP2000 27.1)
+        names = []
     if not names:
         raise CSIValidationError("The analysis model has no elements of this kind.",
                                  hint="Run the analysis first (run_analysis), which builds the analysis model.")
     want = set(p.object_names) if p.object_names else None
     rows, by_obj, errors = [], {}, []
+    letter = LETTER.get(bridge.connection(p.software).software, "")
+    na = sorted(d for d in p.details if d != "loads" and (p.kind not in DETAILS[d]
+                                                           or letter not in DETAILS[d][p.kind][2]))
     for n in names:
         try:
             o = api_call(f"{coll}.GetObj", obj.GetObj, n)
@@ -172,13 +262,17 @@ def get_analysis_elements(p: ElmP) -> dict[str, Any]:
         row: dict[str, Any] = {"element": str(n), "object": owner}
         if p.kind == "points" and len(o) > 1:
             row["object_type"] = OBJ_TYPE.get(int(o[1]), int(o[1]))
-        if p.kind in ("areas", "links", "solids") and hasattr(obj, "GetPoints"):
+        if p.kind == "lines" and len(o) > 3:
+            row.update(object_type=int(o[1]), relative_i=round(float(o[2]), 6), relative_j=round(float(o[3]), 6))
+        if p.kind in ("areas", "links", "solids", "lines", "planes") and hasattr(obj, "GetPoints"):
             try:
                 g = api_call(f"{coll}.GetPoints", obj.GetPoints, n)
-                row["points"] = ([str(g[0]), str(g[1])] if p.kind == "links"
-                                 else [str(x) for x in as_list(g[1] if p.kind == "areas" else g[0])])
+                row["points"] = ([str(g[0]), str(g[1])] if p.kind in ("links", "lines")
+                                 else [str(x) for x in as_list(g[1] if p.kind in ("areas", "planes") else g[0])])
             except (CSIError, COMError, IndexError, TypeError):
                 pass
+        if p.details and len(rows) < p.max_rows:
+            row.update(_details(sap, p, coll, str(n), na))
         by_obj.setdefault(owner, []).append(str(n))
         rows.append(row)
     out = {"kind": p.kind, "source": f"{coll}.GetNameList / GetObj", "elements": len(rows),
@@ -186,6 +280,79 @@ def get_analysis_elements(p: ElmP) -> dict[str, Any]:
            "elements_per_object": {k: len(v) for k, v in list(by_obj.items())[:p.max_rows]}}
     if want is not None:
         out["objects_without_elements"] = sorted(want - set(by_obj))[:200]
+    if na:
+        out["not_applicable"] = na
+    out["counts"] = _counts(sap, p, coll)
     if errors:
         out["errors"] = errors[:20]
     return out
+
+
+def _clean(g: Any) -> Any:
+    if g is None:
+        return None
+    out = []
+    for v in g if isinstance(g, (list, tuple)) else [g]:
+        if isinstance(v, (list, tuple)):
+            out.append([round(x, 9) if isinstance(x, float) else x for x in as_list(v)])
+        else:
+            out.append(round(v, 9) if isinstance(v, float) else v)
+    return out[0] if len(out) == 1 else out
+
+
+def _details(sap: Any, p: ElmP, coll: str, name: str, na: list[str]) -> dict[str, Any]:
+    from model_read import _try
+    letter = LETTER.get(bridge.connection(p.software).software, "")
+    out: dict[str, Any] = {}
+    for d in p.details:
+        if d == "loads":
+            loads = {}
+            for meth, progs in LOADS.get(p.kind, []):
+                if letter not in progs:
+                    continue
+                g = _try(sap, meth, name, _E)
+                if g and int(g[0] or 0):
+                    if p.load_pattern:
+                        pats = [str(x) for x in as_list(g[2])] if len(g) > 2 else []
+                        if p.load_pattern not in pats:
+                            continue
+                    loads[meth.split(".GetLoad")[1].lower()] = _clean(g)
+            out["loads"] = loads
+        elif d not in na:
+            meth, extra, _ = DETAILS[d][p.kind]
+            out[d] = _clean(_try(sap, meth, name, *extra))
+    return out
+
+
+def _value(sap: Any, path: str) -> int | None:
+    """Count-style calls answer the number itself (api_value), not a return code."""
+    try:
+        func = sap
+        for part in path.split("."):
+            func = getattr(func, part)
+        return int(api_value(path, func))
+    except (CSIError, COMError, AttributeError, TypeError, ValueError):
+        return None
+
+
+def _counts(sap: Any, p: ElmP, coll: str) -> dict[str, Any]:
+    from model_read import _try
+    c: dict[str, Any] = {}
+    n = _value(sap, {"PointElm": "PointElm.Count", "AreaElm": "AreaElm.Count", "LineElm": "LineElm.Count",
+                     "LinkElm": "LinkElm.Count", "PlaneElm": "PlaneElm.Count", "SolidElm": "SolidElm.Count"}[coll])
+    if n is not None:
+        c["elements"] = n
+    if p.kind == "points":
+        for k, m in (("restrained", "PointElm.CountRestraint"), ("with_springs", "PointElm.CountSpring")):
+            v = _value(sap, m)
+            if v is not None:
+                c[k] = v
+        g = _try(sap, "PointElm.CountConstraint", 0, "")
+        if g:
+            c["constraint_assignments"] = int(g[0])
+        if p.load_pattern:
+            for k, m in (("force_loads", "PointElm.CountLoadForce"), ("displacement_loads", "PointElm.CountLoadDispl")):
+                g = _try(sap, m, 0, "", p.load_pattern)
+                if g:
+                    c[k] = int(g[0])
+    return c

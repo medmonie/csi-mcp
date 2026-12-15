@@ -553,6 +553,11 @@ class CSIBridge:
         api_call(f"{spec.name}.ApplicationStart", obj.ApplicationStart)
         if not visible:
             with contextlib.suppress(CSIApiError, AttributeError):
+                if spec.name == "SAP2000":
+                    # measured (SAP2000 27.1, Dec 2026): an instance that was never shown refuses every add with a
+                    # user name (PointObj.AddCartesian / AddCylindrical, AreaObj.AddByCoord answer 1) until its
+                    # window has been shown once; showing it for a moment first avoids that
+                    api_call(f"{spec.name}.Unhide", obj.Unhide)
                 api_call(f"{spec.name}.Hide", obj.Hide)
         return obj, via
 
@@ -614,6 +619,54 @@ class CSIBridge:
         self._connections[spec.name] = conn
         return conn
 
+    def connect_instance(self, software: str, *, host: str | None = None, port: int | None = None,
+                         process_id: int | None = None, launch: bool = False) -> Connection:
+        """Coverage plan phase 3 (G21): a program instance by process id on this PC (cHelper.GetObjectProcess), or
+        on another computer through CSiAPIService.exe there (GetObjectHost / GetObjectHostPort to attach,
+        CreateObjectProgIDHost / ...HostPort to start one). Measured on ETABS 24 / SAP2000 27.1: GetObjectProcess
+        answers nothing for a process id that is not a running instance."""
+        if not COM_AVAILABLE:
+            raise CSIConnectionError("comtypes is not available - Windows only.")
+        spec = self.spec(software)
+        errors: list[str] = []
+        helper = self._helper(spec, errors)
+        if helper is None:
+            raise CSIConnectionError(f"API helper not registered: {'; '.join(errors)}")
+        obj, via, launched = None, "", False
+        for progid in spec.progids:
+            try:
+                if process_id is not None:
+                    obj = helper.GetObjectProcess(progid, int(process_id))
+                    via = f"cHelper.GetObjectProcess('{progid}', {process_id})"
+                elif launch:
+                    obj = (helper.CreateObjectProgIDHostPort(host, int(port), progid) if port
+                           else helper.CreateObjectProgIDHost(host, progid))
+                    via = f"cHelper.CreateObjectProgIDHost{'Port' if port else ''}('{host}')"
+                    launched = True
+                else:
+                    obj = (helper.GetObjectHostPort(host, int(port), progid) if port
+                           else helper.GetObjectHost(host, progid))
+                    via = f"cHelper.GetObjectHost{'Port' if port else ''}('{host}')"
+            except (OSError, COMError) as exc:
+                errors.append(f"{progid}: {exc}")
+                obj = None
+            if obj:
+                break
+        if not obj:
+            where = f"process {process_id}" if process_id is not None else f"host {host}"
+            raise CSIConnectionError(
+                f"No {spec.name} instance reached at {where}. " + "; ".join(errors),
+                hint=("Give the process id of a running instance (Task Manager, Details)." if process_id is not None
+                      else f"CSiAPIService.exe must run on {host} and listen on the TCP port (default, or the "
+                           f"{spec.name}v1_cOAPI_DEFAULT_PORT environment variable on both computers)."))
+        if launched:
+            api_call(f"{spec.name}.ApplicationStart", obj.ApplicationStart)
+        if not self._probe(obj):
+            raise CSIConnectionError(f"The {spec.name} instance reached has no model ready.")
+        conn = Connection(spec.name, obj, via, launched, time.time())
+        self._connections[spec.name] = conn
+        return conn
+
     def attach_external(self, software: str, api_object: Any, via: str = "external") -> Connection:
         """Register an already-obtained API object (used by tests and embedding hosts)."""
         spec = self.spec(software)
@@ -628,7 +681,9 @@ class CSIBridge:
             return self._pinned[spec.name]
         conn = self._connections.get(spec.name)
         if not conn or not self._probe(conn.api_object):
-            if conn and (self._editing or conn.launched_by_bridge):
+            # an instance picked by process id or on another computer is never swapped for the local one (phase 3)
+            picked = conn is not None and ("Process" in conn.attached_via or "Host" in conn.attached_via)
+            if conn and (self._editing or conn.launched_by_bridge or picked):
                 raise CSIConnectionError(
                     "Previous CSI instance is unavailable. Check model status before editing.",
                     hint=f"The {spec.name} this server was working with no longer answers (closed, restarted or "

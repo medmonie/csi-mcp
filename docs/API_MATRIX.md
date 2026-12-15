@@ -1,6 +1,6 @@
 # CSI API capability matrix
 
-Updated 2026-12-15 19:25. Interfaces and methods: tools/gen_api_matrix.py, from the type libraries installed on the PC with the CSI programs (ETABS 24.0, SAP2000 27.1, SAFE 24.0 when dumped on 15 Dec 2026). Full member list with signatures: [api/methods.csv](api/methods.csv); per library: api/<lib>.json; run-time probe: api/runtime_probe.json.
+Updated 2026-12-15 19:51. Interfaces and methods: tools/gen_api_matrix.py, from the type libraries installed on the PC with the CSI programs (ETABS 24.0, SAP2000 27.1, SAFE 24.0 when dumped on 15 Dec 2026). Full member list with signatures: [api/methods.csv](api/methods.csv); per library: api/<lib>.json; run-time probe: api/runtime_probe.json.
 
 Methods per interface in each program's library, and whether the SapModel property that returns it answered at run time (blank model, hidden instance). A method present in SAFE's library is not proof SAFE implements it: check the run-time column and test before relying on it. Column 'used by MCP' = methods of the interface that the MCP actions offered in that program call (tools/gen_coverage.py; per action: [API_COVERAGE.md](API_COVERAGE.md), per method: [api/coverage.csv](api/coverage.csv)).
 
@@ -9,16 +9,16 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cAnalysisResults | Results | 37 | 40 | 37 | ok / ok / ok | 34 / 35 / 34 |
 | cAnalysisResultsSetup |  | 21 | 28 | 21 |  | 6 / 10 / 6 |
 | cAnalyze | Analyze | 21 | 21 | 21 | ok / ok / ok | 12 / 12 / 12 |
-| cAreaElm | AreaElm | 13 | 18 | 13 | ok / ok / ok |  |
-| cAreaObj | AreaObj | 65 | 77 | 65 | ok / ok / ok | 39 / 43 / 37 |
+| cAreaElm | AreaElm | 13 | 18 | 13 | ok / ok / ok | 10 / 15 / 10 |
+| cAreaObj | AreaObj | 65 | 77 | 65 | ok / ok / ok | 44 / 48 / 42 |
 | cAutoSeastate |  |  | 3 |  |  |  |
 | cAutoSeismic |  | 6 | 60 | 6 |  | 3 / 5 / 0 |
 | cAutoWind |  |  | 75 |  |  |  / 4 /  |
-| cCableObj | CableObj |  | 55 |  |  / ok /  |  / 9 /  |
+| cCableObj | CableObj |  | 55 |  |  / ok /  |  / 13 /  |
 | cCaseBuckling |  |  | 7 |  |  |  / 1 /  |
 | cCaseDirectHistoryLinear |  | 1 | 11 | 1 |  |  |
 | cCaseDirectHistoryNonlinear |  | 1 | 17 | 1 |  | 0 / 3 / 0 |
-| cCaseExternalResults |  |  | 2 |  |  |  |
+| cCaseExternalResults |  |  | 2 |  |  |  / 2 /  |
 | cCaseHyperStatic |  | 3 | 3 | 3 |  | 1 / 1 / 1 |
 | cCaseModalEigen |  | 9 | 9 | 9 |  | 5 / 5 / 5 |
 | cCaseModalHistoryLinear |  | 3 | 18 | 3 |  | 3 / 13 / 3 |
@@ -135,27 +135,27 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cDesignStrip |  | 7 |  | 7 |  | 1 /  / 1 |
 | cDetailing | Detailing | 49 |  | 49 | ok /  / ok | 8 /  / 8 |
 | cDiaphragm | Diaphragm | 5 |  | 5 | ok /  / ok | 3 /  / 3 |
-| cEditArea | EditArea | 1 | 7 | 1 | ok / ok / ok | 0 / 4 / 0 |
+| cEditArea | EditArea | 1 | 7 | 1 | ok / ok / ok | 1 / 6 / 1 |
 | cEditFrame | EditFrame | 1 | 7 | 1 | ok / ok / ok | 1 / 7 / 1 |
-| cEditGeneral | EditGeneral | 1 | 11 | 1 | ok / ok / ok | 1 / 6 / 1 |
+| cEditGeneral | EditGeneral | 1 | 11 | 1 | ok / ok / ok | 1 / 11 / 1 |
 | cEditPoint | EditPoint |  | 6 |  | ok / ok / ok |  / 2 /  |
-| cEditSolid | EditSolid |  | 1 |  |  / ok /  |  |
-| cExternalAnalysisResults | ExternalAnalysisResults |  | 8 |  |  / ok /  |  |
+| cEditSolid | EditSolid |  | 1 |  |  / ok /  |  / 1 /  |
+| cExternalAnalysisResults | ExternalAnalysisResults |  | 8 |  |  / ok /  |  / 6 /  |
 | cFile | File | 8 | 9 | 8 | ok / ok / ok | 3 / 3 / 3 |
-| cFrameObj | FrameObj | 75 | 102 | 75 | ok / ok / ok | 51 / 64 / 51 |
+| cFrameObj | FrameObj | 75 | 102 | 75 | ok / ok / ok | 55 / 68 / 55 |
 | cFunction | Func | 7 | 7 | 7 | ok / ok / ok | 3 / 3 / 3 |
 | cFunctionPSD |  |  | 4 |  |  |  / 1 /  |
 | cFunctionRS |  | 4 | 74 | 4 |  | 0 / 1 / 0 |
 | cFunctionSS |  |  | 4 |  |  |  / 1 /  |
 | cFunctionTH |  |  | 18 |  |  |  / 1 /  |
 | cGenDispl | GDispl | 13 | 12 | 13 | ok / ok / ok | 6 / 6 / 6 |
-| cGenRefLine | GenRefLine |  | 10 |  |  / ok /  |  |
+| cGenRefLine | GenRefLine |  | 10 |  |  / ok /  |  / 8 /  |
 | cGridSys | GridSys | 16 |  | 16 | ok /  / ok | 5 /  / 5 |
 | cGroup | GroupDef | 8 | 8 | 8 | ok / ok / ok | 4 / 4 / 4 |
 | cHelper |  | 11 | 11 | 11 |  |  |
-| cLineElm | LineElm | 16 | 22 | 16 | ok / ok / ok |  |
-| cLinkElm | LinkElm |  | 11 |  | ok / ok / ok |  |
-| cLinkObj | LinkObj | 22 | 32 | 22 | ok / ok / ok | 6 / 12 / 6 |
+| cLineElm | LineElm | 16 | 22 | 16 | ok / ok / ok | 13 / 19 / 13 |
+| cLinkElm | LinkElm |  | 11 |  | ok / ok / ok |  / 8 /  |
+| cLinkObj | LinkObj | 22 | 32 | 22 | ok / ok / ok | 10 / 16 / 10 |
 | cLoadCases | LoadCases | 7 | 13 | 7 | ok / ok / ok | 6 / 8 / 6 |
 | cLoadPatterns | LoadPatterns | 11 | 12 | 11 | ok / ok / ok | 9 / 9 / 8 |
 | cMassSource | SourceMass |  | 8 |  |  / ok /  |  / 4 /  |
@@ -164,16 +164,16 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cModifierFrame |  |  | 6 |  |  |  |
 | cNamedAssign | NamedAssign |  |  |  |  / ok /  |  |
 | cNamedDisplay | NamedDisplay |  | 5 |  |  / ok /  |  |
-| cNamedSet | NamedSet |  | 7 |  |  / ok /  |  |
+| cNamedSet | NamedSet |  | 7 |  |  / ok /  |  / 2 /  |
 | cOAPI |  | 9 | 9 | 9 |  |  |
 | cOptions | Options | 2 | 4 | 2 | ok / ok / ok |  |
 | cPattern | PatternDef |  | 5 |  | ok / ok / ok |  / 2 /  |
 | cPierLabel | PierLabel | 6 |  | 6 | ok /  / ok | 1 /  / 0 |
-| cPlaneElm | PlaneElm |  | 15 |  |  / ok /  |  |
+| cPlaneElm | PlaneElm |  | 15 |  |  / ok /  |  / 12 /  |
 | cPluginCallback |  | 1 | 1 | 1 |  |  |
 | cPluginContract |  | 2 | 2 | 2 |  |  |
-| cPointElm | PointElm | 20 | 23 | 20 | ok / ok / ok | 1 / 1 / 1 |
-| cPointObj | PointObj | 60 | 67 | 60 | ok / ok / ok | 37 / 41 / 37 |
+| cPointElm | PointElm | 20 | 23 | 20 | ok / ok / ok | 12 / 15 / 12 |
+| cPointObj | PointObj | 60 | 67 | 60 | ok / ok / ok | 40 / 46 / 40 |
 | cPropArea | PropArea | 35 | 25 | 35 | ok / ok / ok | 16 / 14 / 16 |
 | cPropAreaSpring | PropAreaSpring | 5 |  | 5 | ok /  / ok | 3 /  / 3 |
 | cPropCable | PropCable |  | 8 |  |  / ok /  |  / 2 /  |
@@ -189,20 +189,20 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cPropTendon | PropTendon | 6 | 6 | 6 | ok / ok / ok | 3 / 3 / 3 |
 | cReleaseFrame |  |  | 6 |  |  |  |
 | cSapModel |  | 21 | 21 | 21 |  | 11 / 13 / 11 |
-| cScheduler | Scheduler |  | 12 |  |  / ok /  |  |
+| cScheduler | Scheduler |  | 12 |  |  / ok /  |  / 6 /  |
 | cSchedulerCallBack |  |  | 2 |  |  |  |
 | cSectionCut | SectCut | 17 | 17 | 17 | ok / ok / ok | 16 / 16 / 16 |
 | cSelect | SelectObj | 6 | 22 | 6 | ok / ok / ok | 6 / 10 / 6 |
-| cSolidElm | SolidElm |  | 13 |  |  / ok /  |  |
-| cSolidObj | SolidObj |  | 45 |  |  / ok /  |  / 11 /  |
+| cSolidElm | SolidElm |  | 13 |  |  / ok /  |  / 10 /  |
+| cSolidObj | SolidObj |  | 45 |  |  / ok /  |  / 15 /  |
 | cSpandrelLabel | SpandrelLabel | 6 |  | 6 | ok /  / ok | 1 /  / 0 |
 | cStory | Story | 19 |  | 17 | ok /  / ok | 13 /  / 10 |
-| cTendonObj | TendonObj | 17 | 45 | 17 | ok / ok / ok | 1 / 6 / 1 |
+| cTendonObj | TendonObj | 17 | 45 | 17 | ok / ok / ok | 3 / 10 / 3 |
 | cTower | Tower | 8 |  | 8 | ok /  / ok | 8 /  / 0 |
 | cView | View | 2 | 2 | 2 | ok / ok / ok | 1 / 1 / 1 |
 
-- ETABS: 131 interfaces, 1359 methods, 482 used by MCP actions
+- ETABS: 131 interfaces, 1359 methods, 535 used by MCP actions
 
-- SAP2000: 171 interfaces, 2135 methods, 575 used by MCP actions
+- SAP2000: 171 interfaces, 2135 methods, 715 used by MCP actions
 
-- SAFE: 131 interfaces, 1357 methods, 462 used by MCP actions
+- SAFE: 131 interfaces, 1357 methods, 515 used by MCP actions

@@ -165,11 +165,13 @@ Check the model geometry (the programs' Check Model is not in their API): duplic
 
 ### `get_analysis_elements`
 
-Map the analysis model to the objects: which mesh elements (points, areas, links, solids) belong to which object, with the element's points for areas/ links / solids. Needs the analysis model (run_analysis first). Frame elements have no API (their results give the element names).
+Map the analysis model to the objects (mesh QA): which mesh elements (points, areas, lines, links, solids, planes) belong to which object, with their points, and on request each element's property, local axes, transformation, modifiers, releases, offsets, thickness, connectivity, constraints and loads, plus counts. Needs the analysis model: run_analysis first(or create_analysis_model).
 
 | parameter | required | default | description |
 |---|---|---|---|
-| `kind` |  | `points` | points \| areas\| links \| solids - analysis-model elements of this kind (one of: points, areas, links, solids) |
+| `kind` |  | `points` | points \| areas \| lines (frame elements)\| links \| solids \| planes - analysis-model elements of this kind (one of: points, areas, lines, links, solids, planes) |
+| `details` |  | `[]` | per element, read also: property \| local_axes \| transformation \| modifiers \| material_overwrite \| material_temperature \| releases \| end_offsets \| insertion_point \| tc_limits \| pdelta_force \| offsets \| thickness \| frequency_dependent \| connectivity \| constraint \| spring_coupled \| coupled_spring \| merge_number \| cylindrical \| spherical \| loads (the element's own loads; with load_pattern only that pattern's). Which apply depends on the kind; others are listed as not_applicable (one of: property, local_axes, transformation, modifiers, material_overwrite, material_temperature, releases, end_offsets, insertion_point, tc_limits, pdelta_force, offsets, thickness, frequency_dependent, connectivity, constraint, spring_coupled, coupled_spring, merge_number, cylindrical, spherical, loads) |
+| `load_pattern` |  | `None` | loads: only this pattern; points: also counts of joint force / displacement loads in it |
 | `object_names` |  | `None` | only the elements of these objects; omitted = all |
 | `max_rows` |  | `200` | element rows returned (counts cover all) |
 
@@ -376,7 +378,7 @@ Database tables to one Excel workbook, a sheet per table (as the programs' Expor
 
 ### `connect`
 
-Attach to the running program, or start it (launch=true), optionally opening a model. Reads attach by themselves; use this to start a program or open a file.
+Attach to the running program, or start it (launch=true), optionally opening a model; or a given instance (process id) or one on another computer (host); show / hide its window. Reads attach by themselves.
 
 | parameter | required | default | description |
 |---|---|---|---|
@@ -385,6 +387,11 @@ Attach to the running program, or start it (launch=true), optionally opening a m
 | `model_path` |  | `None` | full path of an .edb / .sdb / .fdb to open after connecting |
 | `discard_open_model` |  | `False` | open: the program closes the model it has open WITHOUT saving; needed when one is open - ask the user first |
 | `program_path` |  | `None` | full path of the program .exe, to start one specific version |
+| `process_id` |  | `None` | attach to this running instance (its process id) when several are open |
+| `host` |  | `None` | another computer running CSiAPIService.exe: attach to (or with launch, start) the program there |
+| `port` |  | `None` | host: TCP port (default: the API's) |
+| `window` |  | `None` | show or hide the program window (one of: show, hide) |
+| `active` |  | `None` | true registers this instance as the active one other API clients attach to; false undoes it |
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 
 ### `disconnect`
@@ -981,6 +988,39 @@ Create or change a named definition objects refer to: a named frame / area / cab
 | `spring_j` |  | `None` | springs at J |
 | `links` |  | `None` | point_spring_links: the link properties Fields: `link` an existing link property; `axial_direction?` the link's axial (local 1) direction: 1-3 = +X / +Y / +Z, 4-6 = -X / -Y / -Z (one of: 1, 2, 3, 4, 5, 6); `angle?` the link's local 2 angle (degrees) |
 
+### `define_sap_extras`
+
+SAP2000 specialist definitions: general reference lines (to a bridge layout line), construction schedules, joint response-spectrum named sets, external analysis results for frame design.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `kind` | yes |  | reference_line \| delete_reference_line \| reference_line_to_bridge_layout \| schedule \| rename_schedule \| delete_schedule \| joint_spectrum_set \| external_results \| delete_external_forces (one of: reference_line, delete_reference_line, reference_line_to_bridge_layout, schedule, rename_schedule, delete_schedule, joint_spectrum_set, external_results, delete_external_forces) |
+| `name` |  | `` | the reference line, schedule, named set or external-results case ('' with delete_external_forces = all) |
+| `new_name` |  | `None` | rename_schedule: the new name |
+| `plan_points` |  | `None` | reference_line: plan Fields: `at` plan: [x, y] \| elevation: [station, z]; `curve?` curve at this point: straight \| circular \| highway \| parabolic \| bezier \| bspline (and *_child) (one of: straight, circular, highway, parabolic, bezier, bspline, bezier_child, bspline_child); `values?` the curve's values 1-3 (circular / highway: [radius, length, 0]; parabolic: [angle, rate, 0]) |
+| `elevation_points` |  | `None` | reference_line: elevation (station, z); omitted = level Fields: `at` plan: [x, y] \| elevation: [station, z]; `curve?` curve at this point: straight \| circular \| highway \| parabolic \| bezier \| bspline (and *_child) (one of: straight, circular, highway, parabolic, bezier, bspline, bezier_child, bspline_child); `values?` the curve's values 1-3 (circular / highway: [radius, length, 0]; parabolic: [angle, rate, 0]) |
+| `discretization` |  | `[1.0, 10.0]` | reference_line: [max segment length, max angle deg] |
+| `coordinate_system` |  | `Global` | reference_line / joint_spectrum_set |
+| `first_station` |  | `0.0` | reference_line_to_bridge_layout: station of the start |
+| `offset` |  | `[0.0, 0.0, 0.0]` | reference_line_to_bridge_layout: [dx, dy, dz] |
+| `parameters` |  | `None` | schedule: the nonlinear parameters as GetScheduleParameters names them (Unloading, GeoNonLin, MaxTotal, MaxNull, MaxIterCS, MaxIterNR, ItConvTol, UseEvStep, EvLumpTol, LSPerIter, LSTol, LSStepFact, StageSave, StageMinIns, StageMinTD, TimeDepMat, TFMaxIter, TFTol, TFAccelFact, TFNoStop); omitted ones unchanged |
+| `load_case` |  | `None` | joint_spectrum_set: the time-history case |
+| `joints` |  | `None` | joint_spectrum_set: the joints |
+| `direction` |  | `U1` | joint_spectrum_set: U1..R3 (one of: U1, U2, U3, R1, R2, R3) |
+| `spectrum` |  | `period` | joint_spectrum_set: abscissa (one of: frequency, period) |
+| `ordinate` |  | `pseudo_acceleration` | joint_spectrum_set: ordinate (one of: displacement, velocity, pseudo_velocity, acceleration, pseudo_acceleration) |
+| `damping` |  | `[0.05]` | joint_spectrum_set: damping ratios |
+| `frequencies` |  | `[]` | joint_spectrum_set: user frequencies (Hz) added to the default and structural ones |
+| `widening` |  | `0.0` | joint_spectrum_set: spectrum widening ratio |
+| `scale` |  | `1.0` | joint_spectrum_set: ordinate scale factor |
+| `first_step` |  | `1` | external_results: first step |
+| `last_step` |  | `None` | external_results: last step (default = steps) |
+| `forces` |  | `None` | external_results: frame forces by step and station Fields: `frame` the frame; `stations` result stations from the I end (L); `steps` per step: per station [P, V2, V3, T, M2, M3] (F, F L) |
+
 ### `set_frame_rebar`
 
 Reinforcement on a concrete frame section, from the designer: beam (covers to the bar centroids, top / bottom longitudinal areas at the I and J ends) or column (rectangular / circular pattern, ties / spiral, clear cover, bar counts and size, tie size, spacing and legs, check or design). Answers with the reinforcement read back.
@@ -1375,6 +1415,7 @@ Add points by coordinates (a point already at the place is reused, as in the pro
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
 | `points` | yes |  | points to add Fields: `xyz` [x, y, z] in the length unit of `units`; `name?` name for the new point; default: the program numbers it |
 | `restraint` |  | `None` | optional, for all of them: fixed \| pinned \| roller_z \| free, or six booleans [U1, U2, U3, R1, R2, R3] (true = restrained, global) (one of: fixed, pinned, roller_z, free) |
+| `coordinates` |  | `cartesian` | xyz given as cylindrical [r, theta deg, z] \| spherical [r, a deg, b deg] \| cartesian [x, y, z] (one of: cartesian, cylindrical, spherical) |
 
 ### `create_frames`
 
@@ -1653,6 +1694,20 @@ Object assignments beyond the main actions: group membership of any object, spec
 | `radius` |  | `0.0` | curved: arc_planar_point_radius radius |
 | `segments` |  | `8` | curved: internal segments |
 | `fd_property` |  | `None` | frequency_dependent_property: the property or 'None' |
+
+### `edit_object_identity`
+
+Rename objects, set their GUID (blank = a new one), or select links, tendons, cables, solids or area edges by name.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `operation` | yes |  | rename \| set_guid \| select (links, tendons, cables, solids and others by name)\| select_edges (area edges, e.g. before edit_mesh_objects add_edge_points) (one of: rename, set_guid, select, select_edges) |
+| `object_type` | yes |  | point \| frame \| area \| link \| tendon\| cable \| solid (one of: point, frame, area, link, tendon, cable, solid) |
+| `items` | yes |  | objects with their new name / GUID / edge Fields: `name` the object; `new_name?` rename: the new name; `guid?` set_guid: the GUID; '' = a new one; `edge?` select_edges: the area edge number |
+| `deselect` |  | `False` | select / select_edges: deselect instead |
 
 ### `assign_frame_advanced`
 
@@ -2092,7 +2147,7 @@ Merge points that lie closer together than a tolerance (all points or a list). A
 
 ### `extrude_objects`
 
-Extrude points into lines of frames, or frames into strips of areas, by an offset repeated `number` times. Answers with the new objects.
+Extrude points into frames, frames into areas or areas into solids: by an offset repeated `number` times, around an axis (radial) or along the area normal. Answers with the new objects.
 
 | parameter | required | default | description |
 |---|---|---|---|
@@ -2100,12 +2155,18 @@ Extrude points into lines of frames, or frames into strips of areas, by an offse
 | `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
-| `kind` | yes |  | points_to_frames: a line of frames from each point \| frames_to_areas: a strip of areas from each frame (one of: points_to_frames, frames_to_areas) |
-| `names` | yes |  | the points or frames to extrude |
-| `section` | yes |  | frame section (points_to_frames) or area section (frames_to_areas) |
-| `offset` | yes |  | [dx, dy, dz] of each new piece |
-| `number` |  | `1` | pieces per point / frame |
-| `remove_frames` |  | `False` | frames_to_areas: delete the frames afterwards |
+| `kind` | yes |  | points_to_frames: a line of frames from each point \| frames_to_areas: a strip of areas from each frame \| areas_to_solids: solids from each area (one of: points_to_frames, frames_to_areas, areas_to_solids) |
+| `names` | yes |  | the points, frames or areas to extrude |
+| `section` | yes |  | frame section \| area section \| solid property (areas_to_solids; 'Default' = the program's) |
+| `path` |  | `linear` | linear: by offset \| radial: around an axis \| normal: areas_to_solids along the area local 3 axis (one of: linear, radial, normal) |
+| `offset` |  | `None` | linear: [dx, dy, dz] of each new piece |
+| `number` |  | `1` | pieces per object (linear, radial) |
+| `axis` |  | `z` | radial: the axis turned around (one of: x, y, z) |
+| `center` |  | `[0.0, 0.0, 0.0]` | radial: a point on that axis [x, y, z] |
+| `angle` |  | `None` | radial: degrees per piece |
+| `rise` |  | `0.0` | radial: total rise along the axis |
+| `normal` |  | `None` | normal: [pieces +3, thickness each, pieces -3, thickness each] |
+| `remove_frames` |  | `False` | frames_to_areas / areas_to_solids: delete the source objects afterwards |
 
 ### `change_connectivity`
 
@@ -2120,6 +2181,23 @@ Reconnect a frame to two other existing points, or an area to other corner point
 | `frame` |  | `None` | the frame to reconnect |
 | `area` |  | `None` | the area to reconnect |
 | `points` | yes |  | frame: [new I point, new J point] \| area: its new corner points in order |
+
+### `edit_mesh_objects`
+
+Edit object meshing: add a point at area edge midpoints, remove area corner points, divide solids. Answers with the result.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `operation` | yes |  | add_edge_points (a point at the middle of area edges) \| remove_points (corner points of an area) \| divide_solids (n1 x n2 x n3 pieces) (one of: add_edge_points, remove_points, divide_solids) |
+| `edges` |  | `None` | add_edge_points: the edges Fields: `area` the area; `edge` its edge number (1 = from its first to its second point) |
+| `area` |  | `None` | remove_points: the area |
+| `points` |  | `None` | remove_points: its points to remove |
+| `areas` |  | `None` | merge_to_user_mesh: the floors |
+| `solids` |  | `None` | divide_solids: the solids |
+| `divisions` |  | `[2, 2, 2]` | divide_solids: [n1 (faces 2-4), n2 (faces 1-3), n3 (faces 5-6)] |
 
 ### `divide_frames`
 

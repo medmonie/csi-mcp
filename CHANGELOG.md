@@ -149,6 +149,40 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
     Properties 01 - 35' (importable); SetScheduleName -> 'Schedule 1 - General' / '2 - Task Data' / '3 -
     Parameters'; ExternalResults.SetNumberSteps has no editable table (left out).
   - Tool descriptions grew with these fields: the help budget is now 22 500 characters per program (was 21 000).
+- Coverage plan phase 3 (gaps G10, G18 - G22; tests/live_cov3.py, all checks pass: SAP2000 43, ETABS and SAFE 35):
+  - get_analysis_elements (mesh QA): kinds lines (frame elements, all three; GetObj gives the object and the
+    relative end distances) and SAP2000 planes, and `details` per element: property, local axes, transformation
+    matrix, modifiers, material overwrite, releases, end offsets, insertion point, T / C limits, offsets,
+    thickness, connectivity, constraints, coupled springs, loads (with `load_pattern`) and SAP2000 material
+    temperature, P-delta force, frequency-dependent link property, merge number, cylindrical / spherical
+    coordinates; plus element counts (restrained, with springs, constraint assignments, joint loads in a
+    pattern). Measured: ETABS / SAFE reopen the model after create_analysis_model, which drops the analysis
+    model, so the elements need run_analysis there (SAP2000 keeps it); an empty LineElm list answers return code 1.
+  - edit_object_identity (new): rename objects (ChangeName), set or regenerate GUIDs (SetGUID, '' = a new one,
+    read back), select links / tendons / SAP2000 cables / solids by name and SAP2000 area edges.
+  - edit_mesh_objects (new): SAP2000 points at area edge midpoints (PointAdd), area corner point removal
+    (PointRemove), solid division (EditSolid.Divide); ETABS / SAFE merge of floors into one object with a user
+    mesh (MergeToCreateUserMesh).
+  - extrude_objects: areas_to_solids, radial extrusions of points, frames and areas, and solids along the area
+    normal. create_points: SAP2000 cylindrical and spherical coordinates.
+  - define_sap_extras (new, SAP2000): general reference lines (plan and elevation curves, conversion to a bridge
+    layout line, delete), construction schedules (add, nonlinear parameters, rename, delete), joint response
+    spectrum named sets, external analysis results (case with steps, frame stations, forces per step, delete).
+    Measured: Scheduler.GetNameList / GenRefLine.GetNameList answer return code 1 when there is none.
+  - connect: process_id (cHelper.GetObjectProcess, an instance of several), host / port (another computer through
+    CSiAPIService.exe: GetObjectHost / ...Port, with launch CreateObjectProgIDHost / ...Port), window show / hide,
+    active (Set / UnsetAsActiveObject); a picked instance is never swapped for the local one. get_model_status
+    gives api_version. Measured: ETABS 24 / SAFE 24 Visible() reads true even while hidden and Hide / Unhide
+    answer 0 either way; SAP2000 27.1 Hide / Unhide answer 1 when already so, and after Hide its main window is
+    still listed as visible by Windows. Remote host connection is not tested (no second computer here, and
+    CSiAPIService.exe is not installed on this one).
+  - Fixed: a SAP2000 instance started hidden refused every add with a user name (PointObj.AddCartesian,
+    AddCylindrical, AreaObj.AddByCoord answer 1) until its window had been shown once; a hidden start now shows
+    the window for a moment first.
+  - Left out (measured, SAP2000 27.1): the ...WithGUID load overloads (every load reads back the same GUID text
+    'CSIMDIForm.SAP2000Form.GUID' and DeleteLoad...WithGUID removes nothing); AutoSeastate.SetNone (answers 1 for
+    every pattern type tried; offshore); bridge response named sets (need CSiBridge bridge objects);
+    cOAPI.InternalExec (undocumented); cHelper.CreateObjectHost with a program path (CreateObjectProgIDHost is used).
 
 ## 0.35.0 - 2026-12-08
 

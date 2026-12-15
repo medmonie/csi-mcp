@@ -395,39 +395,87 @@ def merge_points(p: MergeP) -> dict[str, Any]:
 # --------------------------------------------------------------------------- extrude (SAP2000)
 
 class ExtrudeP(_EditP):
-    kind: Literal["points_to_frames", "frames_to_areas"] = Field(description=(
-        "points_to_frames: a line of frames from each point | frames_to_areas: a strip of areas from each frame"))
-    names: list[str] = Field(min_length=1, max_length=MAX, description="the points or frames to extrude")
-    section: str = Field(description="frame section (points_to_frames) or area section (frames_to_areas)")
-    offset: list[float] = Field(min_length=3, max_length=3, description="[dx, dy, dz] of each new piece")
-    number: int = Field(default=1, ge=1, le=1000, description="pieces per point / frame")
-    remove_frames: bool = Field(default=False, description="frames_to_areas: delete the frames afterwards")
+    kind: Literal["points_to_frames", "frames_to_areas", "areas_to_solids"] = Field(description=(
+        "points_to_frames: a line of frames from each point | frames_to_areas: a strip of areas from each frame | "
+        "areas_to_solids: solids from each area"))
+    names: list[str] = Field(min_length=1, max_length=MAX, description="the points, frames or areas to extrude")
+    section: str = Field(description=(
+        "frame section | area section | solid property (areas_to_solids; 'Default' = the program's)"))
+    path: Literal["linear", "radial", "normal"] = Field(default="linear", description=(
+        "linear: by offset | radial: around an axis | normal: areas_to_solids along the area local 3 axis"))
+    offset: list[float] | None = Field(default=None, min_length=3, max_length=3, description=(
+        "linear: [dx, dy, dz] of each new piece"))
+    number: int = Field(default=1, ge=1, le=1000, description="pieces per object (linear, radial)")
+    axis: Literal["x", "y", "z"] = Field(default="z", description="radial: the axis turned around")
+    center: list[float] = Field(default=[0.0, 0.0, 0.0], min_length=3, max_length=3, description=(
+        "radial: a point on that axis [x, y, z]"))
+    angle: float | None = Field(default=None, ge=-360, le=360, description="radial: degrees per piece")
+    rise: float = Field(default=0.0, description="radial: total rise along the axis")
+    normal: list[float] | None = Field(default=None, min_length=4, max_length=4, description=(
+        "normal: [pieces +3, thickness each, pieces -3, thickness each]"))
+    remove_frames: bool = Field(default=False, description="frames_to_areas / areas_to_solids: delete the source "
+                                "objects afterwards")
+
+    @model_validator(mode="after")
+    def _path(self) -> "ExtrudeP":
+        if self.path == "linear" and self.offset is None:
+            raise ValueError("linear needs offset")
+        if self.path == "radial" and self.angle is None:
+            raise ValueError("radial needs angle")
+        if self.path == "normal" and (self.kind != "areas_to_solids" or self.normal is None):
+            raise ValueError("normal is for areas_to_solids and needs normal")
+        return self
 
 
-@action("extrude_objects", "Extrude points into lines of frames, or frames into strips of areas, by an offset "
-        "repeated `number` times. Answers with the new objects.", "Geometry", "edit", ExtrudeP, programs="S")
+@action("extrude_objects", "Extrude points into frames, frames into areas or areas into solids: by an offset "
+        "repeated `number` times, around an axis (radial) or along the area normal. Answers with the new objects.",
+        "Geometry", "edit", ExtrudeP, programs="S")
 def extrude_objects(p: ExtrudeP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     to_frames = p.kind == "points_to_frames"
-    coll = "PointObj" if to_frames else "FrameObj"
+    coll = {"points_to_frames": "PointObj", "frames_to_areas": "FrameObj", "areas_to_solids": "AreaObj"}[p.kind]
+    what = {"points_to_frames": "points", "frames_to_areas": "frames", "areas_to_solids": "areas"}[p.kind]
+    prop_coll = {"points_to_frames": "PropFrame", "frames_to_areas": "PropArea", "areas_to_solids": "PropSolid"}[p.kind]
     with bridge.units_scope(sap, p.units):
-        names = _targets(sap, coll, p.names, None, "points" if to_frames else "frames")
-        props = bridge.try_name_list(sap, ["PropFrame" if to_frames else "PropArea"])[0] or []
-        if p.section not in props:
-            raise CSIValidationError(f"{'Frame' if to_frames else 'Area'} section '{p.section}' is not defined.",
+        names = _targets(sap, coll, p.names, None, what)
+        props = bridge.try_name_list(sap, [prop_coll])[0] or []
+        builtin = ("Default",) if p.kind == "areas_to_solids" else ("Default", "None")   # the program's own
+        if p.section not in props and p.section not in builtin:
+            raise CSIValidationError(f"{prop_coll[4:]} property '{p.section}' is not defined.",
                                      hint=f"Defined: {props[:30]}")
-        plan = {"kind": p.kind, "objects": len(names), "pieces_each": p.number, "units": describe_units(p.units)}
+        plan = {"kind": p.kind, "path": p.path, "objects": len(names), "pieces_each": p.number,
+                "units": describe_units(p.units)}
         if p.dry_run:
             return _dry(plan, model_locked=bridge.is_locked(sap))
         snap, was_locked = _start_edit(p, sap, "before_extrude", "extrude objects")
         made: dict[str, list[str]] = {}
+        eg = sap.EditGeneral
+        ax = {"x": 0, "y": 1, "z": 2}[p.axis]
+        rad = (ax, *p.center, p.angle, p.rise, p.number)
         for n in names:
-            if to_frames:
+            if p.path == "radial":
+                if to_frames:
+                    o = api_call("EditGeneral.ExtrudePointToFrameRadial", eg.ExtrudePointToFrameRadial, n, p.section,
+                                 *rad, [])
+                elif p.kind == "frames_to_areas":
+                    o = api_call("EditGeneral.ExtrudeFrameToAreaRadial", eg.ExtrudeFrameToAreaRadial, n, p.section,
+                                 *rad, [], p.remove_frames)
+                else:
+                    o = api_call("EditGeneral.ExtrudeAreaToSolidRadial", eg.ExtrudeAreaToSolidRadial, n, p.section,
+                                 *rad, 0, [], p.remove_frames)
+            elif p.path == "normal":
+                nm = p.normal or [0, 0, 0, 0]
+                o = api_call("EditGeneral.ExtrudeAreaToSolidLinearNormal", eg.ExtrudeAreaToSolidLinearNormal, n,
+                             p.section, int(nm[0]), nm[1], int(nm[2]), nm[3], 0, [], p.remove_frames)
+            elif to_frames:
                 o = api_call(f"EditGeneral.ExtrudePointToFrameLinear('{n}')",
-                             sap.EditGeneral.ExtrudePointToFrameLinear, n, p.section, *p.offset, p.number, [])
-            else:
+                             sap.EditGeneral.ExtrudePointToFrameLinear, n, p.section, *(p.offset or []), p.number, [])
+            elif p.kind == "frames_to_areas":
                 o = api_call(f"EditGeneral.ExtrudeFrameToAreaLinear('{n}')", sap.EditGeneral.ExtrudeFrameToAreaLinear,
-                             n, p.section, *p.offset, p.number, [], p.remove_frames)
+                             n, p.section, *(p.offset or []), p.number, [], p.remove_frames)
+            else:
+                o = api_call("EditGeneral.ExtrudeAreaToSolidLinearUser", eg.ExtrudeAreaToSolidLinearUser, n,
+                             p.section, *(p.offset or []), p.number, 0, [], p.remove_frames)
             made[n] = [str(x) for x in as_list(o[-1])] if o else []
     _refresh_view(sap)
     return {**plan, "new": {k: v[:200] for k, v in list(made.items())[:200]},

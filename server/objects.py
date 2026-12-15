@@ -106,6 +106,8 @@ class NewPoint(Params):
 class PointsP(_EditP):
     points: list[NewPoint] = Field(min_length=1, max_length=MAX, description="points to add")
     restraint: RestraintIn | None = Field(default=None, description="optional, for all of them: " + RESTRAINT_DOC)
+    coordinates: Literal["cartesian", "cylindrical", "spherical"] = Field(default="cartesian", description=(
+        "xyz given as [[S:cylindrical [r, theta deg, z] | spherical [r, a deg, b deg] | ]]cartesian [x, y, z]"))
 
     @model_validator(mode="after")
     def _check(self) -> "PointsP":
@@ -114,7 +116,8 @@ class PointsP(_EditP):
 
 
 @action("create_points", "Add points by coordinates (a point already at the place is reused, as in the program), "
-        "optionally restrained. Answers with the point names.", "Objects", "edit", PointsP)
+        "optionally restrained. Answers with the point names.", "Objects", "edit", PointsP,
+        options={"coordinates": {"cylindrical": "S", "spherical": "S"}})
 def create_points(p: PointsP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     plan = {"points": len(p.points), "restraint": p.restraint, "units": describe_units(p.units)}
@@ -125,7 +128,12 @@ def create_points(p: PointsP) -> dict[str, Any]:
         names = []
         before = set(_names(sap, "PointObj"))
         for pt in p.points:
-            o = api_call("PointObj.AddCartesian", sap.PointObj.AddCartesian, *pt.xyz, "", pt.name, "Global")
+            if p.coordinates == "cylindrical":       # coverage plan phase 3 (G10), SAP2000 (measured)
+                o = api_call("PointObj.AddCylindrical", sap.PointObj.AddCylindrical, *pt.xyz, "", pt.name, "Global")
+            elif p.coordinates == "spherical":
+                o = api_call("PointObj.AddSpherical", sap.PointObj.AddSpherical, *pt.xyz, "", pt.name, "Global")
+            else:
+                o = api_call("PointObj.AddCartesian", sap.PointObj.AddCartesian, *pt.xyz, "", pt.name, "Global")
             names.append(str(o[0]))
             if p.restraint is not None:
                 api_call("PointObj.SetRestraint", sap.PointObj.SetRestraint, names[-1], _restraint(p.restraint))
