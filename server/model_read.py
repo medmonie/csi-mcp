@@ -25,7 +25,7 @@ from csi_bridge import LOAD_CASE_TYPES, LOAD_PATTERN_TYPES, COMError, CSIError, 
 from table_tools import TableError, records, rows_to_dataframe
 
 MAT_TYPES = {1: "Steel", 2: "Concrete", 3: "NoDesign", 4: "Aluminum", 5: "ColdFormed", 6: "Rebar", 7: "Tendon",
-             8: "Masonry"}
+             8: "Masonry", 9: "Soil"}
 FRAME_PROP_TYPES = {1: "I", 2: "Channel", 3: "Tee", 4: "Angle", 5: "DoubleAngle", 6: "Box", 7: "Pipe",
                     8: "Rectangular", 9: "Circle", 10: "General", 11: "DoubleChannel", 12: "Auto", 13: "SD",
                     14: "Variable", 15: "Joist", 16: "Bridge", 17: "ColdC", 18: "ColdDoubleC", 19: "ColdZ",

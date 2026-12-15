@@ -107,7 +107,7 @@ def restrain(S, pts, r):
 
 
 def pattern(S, name, typ="other"):
-    show(f"pattern {name}", "define_load_pattern", {**S, "units": U, "name": name, "type": typ,
+    show(f"pattern {name}", "define_load_pattern", {**S, "name": name, "type": typ,
                                                     "self_weight_multiplier": 0.0}, limit=120)
 
 
@@ -157,14 +157,14 @@ def part1(sw):
         corners = [[20, 0, 0], [22, 0, 0], [22, 0, 3], [20, 0, 3]]
     ar = show("area", "create_areas", {**S, "units": U, "section": "SL", "areas": [{"points": corners}]}, limit=300)
     an = ar["created"][0]["name"] if ok(ar) else "?"
-    r = show("wind Cp", "assign_area_wind_pressure", {**S, "units": U, "areas": [an], "load_pattern": "W",
+    r = show("wind Cp", "assign_area_wind_pressure", {**S, "areas": [an], "load_pattern": "W",
                                                       "face": "windward", "cp": 0.8}, limit=600)
     check("wind Cp read back", ok(r) and r["read_back"][an][0]["cp"] == 0.8 and "not_kept_as_given" not in r, r)
     bad = show("wind Cp on a non-wind pattern", "assign_area_wind_pressure",
                {**S, "units": U, "areas": [an], "load_pattern": "DISP", "face": "windward", "cp": 0.8},
                expect_error=True, limit=300)
     check("non-wind pattern refused", not ok(bad))
-    show("delete area", "delete_objects", {**S, "units": U, "kind": "areas", "names": [an]}, limit=200)
+    show("delete area", "delete_objects", {**S, "kind": "areas", "names": [an]}, limit=200)
     cases = ["DISP", "MOM", "HYP", "UDL"]
     if sw == "SAP2000":
         fs, (si, sj) = frame(S, [0, 5, z], [6, 5, z], "FS")
@@ -392,12 +392,12 @@ def part4(sw):
     pattern(S, "F")
     show("tip force", "assign_point_or_frame_load", {**S, "units": U, "target_type": "point", "object_names": [kt],
                                                      "load_pattern": "F", "direction": "X", "values": [100.0]})
-    show("STEP", "define_function", {**S, "units": U, "name": "STEP", "kind": "time_history",
+    show("STEP", "define_function", {**S, "name": "STEP", "kind": "time_history",
                                      "points": [[0.0, 1.0], [10.0, 1.0]]}, limit=300)
-    r = show("SSF", "define_function", {**S, "units": U, "name": "SSF", "kind": "steady_state",
+    r = show("SSF", "define_function", {**S, "name": "SSF", "kind": "steady_state",
                                         "points": [[0.0, 1.0], [100.0, 1.0]]}, limit=400)
     check("steady-state function read back", ok(r) and len(r["read_back"]["points"]) == 2, r)
-    r = show("PSDF", "define_function", {**S, "units": U, "name": "PSDF", "kind": "power_spectral_density",
+    r = show("PSDF", "define_function", {**S, "name": "PSDF", "kind": "power_spectral_density",
                                          "points": [[0.1, 1.0], [100.0, 1.0]]}, limit=400)
     check("PSD function read back", ok(r) and len(r["read_back"]["points"]) == 2, r)
     show("modes", "define_load_case", {**S, "units": U, "name": "MODES", "type": "modal_eigen", "max_modes": 6},
@@ -492,7 +492,7 @@ def part4(sw):
     show("group", "set_group", {**S, "operation": "define", "name": "GK", "allow_unlock": True}, limit=150)
     show("group", "set_group", {**S, "operation": "add", "name": "GK", "frames": [k], "allow_unlock": True},
          limit=150)
-    r = show("staged TD", "define_staged_construction", {**S, "units": U, "name": "STG", "allow_unlock": True,
+    r = show("staged TD", "define_staged_construction", {**S, "name": "STG", "allow_unlock": True,
                                                          "geometric_nonlinearity": "none",
                                                          "time_dependent_material": True,
                                                          "stages": [{"duration": 10.0, "operations": [

@@ -5830,6 +5830,60 @@
      "type": "ref int",
      "dir": "out"
     }
+   ],
+   "AddMultipleByCoord": [
+    {
+     "name": "NumberItems",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "NumberPoints",
+     "type": "ref int[]",
+     "dir": "inout"
+    },
+    {
+     "name": "X",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "Y",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "Z",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "Names",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "PropNames",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "UserNames",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "CSys",
+     "type": "string",
+     "dir": "in",
+     "optional": true,
+     "default": "'Global'"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
    ]
   },
   "properties": {}
@@ -7678,6 +7732,52 @@
      "name": "ModalCase",
      "type": "string",
      "dir": "in"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "GetSignMethod": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "SignMethod",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "SignUserMode",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "SetSignMethod": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "SignMethod",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "SignUserMode",
+     "type": "int",
+     "dir": "in",
+     "optional": true,
+     "default": "1"
     },
     {
      "name": "pRetVal",
@@ -9631,6 +9731,43 @@
      "type": "ref int",
      "dir": "out"
     }
+   ],
+   "AddDesignDefaultCombos_1": [
+    {
+     "name": "DesignSteel",
+     "type": "bool",
+     "dir": "in"
+    },
+    {
+     "name": "DesignConcrete",
+     "type": "bool",
+     "dir": "in"
+    },
+    {
+     "name": "DesignAluminum",
+     "type": "bool",
+     "dir": "in"
+    },
+    {
+     "name": "DesignColdFormed",
+     "type": "bool",
+     "dir": "in"
+    },
+    {
+     "name": "DesignCompositeBeam",
+     "type": "bool",
+     "dir": "in"
+    },
+    {
+     "name": "DesignCompositeColumn",
+     "type": "bool",
+     "dir": "in"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
    ]
   },
   "properties": {}
@@ -10382,6 +10519,101 @@
   },
   "properties": {}
  },
+ "cDCoBNBC_2020": {
+  "methods": {
+   "GetOverwrite": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "Item",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "Value",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "ProgDet",
+     "type": "ref bool",
+     "dir": "inout"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "GetPreference": [
+    {
+     "name": "Item",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "Value",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "SetOverwrite": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "Item",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "Value",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "ItemType",
+     "type": "int",
+     "dir": "in",
+     "optional": true,
+     "default": "0"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "SetPreference": [
+    {
+     "name": "Item",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "Value",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ]
+  },
+  "properties": {}
+ },
  "cDCoBS8110_97": {
   "methods": {
    "GetOverwrite": [
@@ -10953,6 +11185,101 @@
   "properties": {}
  },
  "cDCoItalianNTC2008C": {
+  "methods": {
+   "GetOverwrite": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "Item",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "Value",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "ProgDet",
+     "type": "ref bool",
+     "dir": "inout"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "GetPreference": [
+    {
+     "name": "Item",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "Value",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "SetOverwrite": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "Item",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "Value",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "ItemType",
+     "type": "int",
+     "dir": "in",
+     "optional": true,
+     "default": "0"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "SetPreference": [
+    {
+     "name": "Item",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "Value",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ]
+  },
+  "properties": {}
+ },
+ "cDCoKDS1420_2022": {
   "methods": {
    "GetOverwrite": [
     {
@@ -25267,6 +25594,70 @@
      "type": "ref int",
      "dir": "out"
     }
+   ],
+   "AddMultipleByCoord": [
+    {
+     "name": "NumberItems",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "XI",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "YI",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "ZI",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "XJ",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "YJ",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "ZJ",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "Names",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "PropNames",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "UserNames",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "CSys",
+     "type": "string",
+     "dir": "in",
+     "optional": true,
+     "default": "'Global'"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
    ]
   },
   "properties": {}
@@ -26514,6 +26905,574 @@
     {
      "name": "BubbleLocT",
      "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "GetGridSysCartesian_1": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "Xo",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "Yo",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "RZ",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "StoryRangeIsDefault",
+     "type": "ref bool",
+     "dir": "inout"
+    },
+    {
+     "name": "TopStory",
+     "type": "ref string",
+     "dir": "inout"
+    },
+    {
+     "name": "BottomStory",
+     "type": "ref string",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleSize",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "GridColor",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "NumXLines",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "GridLineIDX",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateX",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleX",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleLocX",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "NumYLines",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "GridLineIDY",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateY",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleY",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleLocY",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "NumGenLines",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "GridLineIDGen",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "GenOrdX1",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "GenOrdY1",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "GenOrdX2",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "GenOrdY2",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleGen",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleLocGen",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "NumRefPlanes",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "RefPlaneID",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateZRefPlane",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleRefPlane",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "GetGridSysCylindrical_1": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "Xo",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "Yo",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "RZ",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "StoryRangeIsDefault",
+     "type": "ref bool",
+     "dir": "inout"
+    },
+    {
+     "name": "TopStory",
+     "type": "ref string",
+     "dir": "inout"
+    },
+    {
+     "name": "BottomStory",
+     "type": "ref string",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleSize",
+     "type": "ref double",
+     "dir": "inout"
+    },
+    {
+     "name": "GridColor",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "NumRLines",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "GridLineIDR",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateR",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleR",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleLocR",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "NumTLines",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "GridLineIDT",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateT",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleT",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleLocT",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "NumRefPlanes",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "RefPlaneID",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateZRefPlane",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleRefPlane",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "SetGridSysCartesian_1": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "Xo",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "Yo",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "RZ",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "StoryRangeIsDefault",
+     "type": "bool",
+     "dir": "in"
+    },
+    {
+     "name": "TopStory",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "BottomStory",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "BubbleSize",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "GridColor",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "NumXLines",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "GridLineIDX",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateX",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleX",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleLocX",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "NumYLines",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "GridLineIDY",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateY",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleY",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleLocY",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "NumGenLines",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "GridLineIDGen",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "GenOrdX1",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "GenOrdY1",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "GenOrdX2",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "GenOrdY2",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleGen",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleLocGen",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "NumRefPlanes",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "RefPlaneID",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateZRefPlane",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleRefPlane",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "SetGridSysCylindrical_1": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "Xo",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "Yo",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "RZ",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "StoryRangeIsDefault",
+     "type": "bool",
+     "dir": "in"
+    },
+    {
+     "name": "TopStory",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "BottomStory",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "BubbleSize",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "GridColor",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "NumRLines",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "GridLineIDR",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateR",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleR",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleLocR",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "NumTLines",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "GridLineIDT",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateT",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleT",
+     "type": "ref bool[]",
+     "dir": "inout"
+    },
+    {
+     "name": "BubbleLocT",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "NumRefPlanes",
+     "type": "int",
+     "dir": "in"
+    },
+    {
+     "name": "RefPlaneID",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "OrdinateZRefPlane",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "VisibleRefPlane",
+     "type": "ref bool[]",
      "dir": "inout"
     },
     {
@@ -31022,6 +31981,143 @@
      "name": "SpringProp",
      "type": "string",
      "dir": "in"
+    },
+    {
+     "name": "ItemType",
+     "type": "int",
+     "dir": "in",
+     "optional": true,
+     "default": "0"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "GetLoadForce_1": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "NumberItems",
+     "type": "ref int",
+     "dir": "inout"
+    },
+    {
+     "name": "PointName",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "LoadPat",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "LcStep",
+     "type": "ref int[]",
+     "dir": "inout"
+    },
+    {
+     "name": "CSys",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "F1",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "F2",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "F3",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "M1",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "M2",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "M3",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "X",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "Y",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "ItemType",
+     "type": "int",
+     "dir": "in",
+     "optional": true,
+     "default": "0"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "SetLoadForce_1": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "LoadPat",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "Value",
+     "type": "ref double[]",
+     "dir": "inout"
+    },
+    {
+     "name": "X",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "Y",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "Replace",
+     "type": "bool",
+     "dir": "in",
+     "optional": true,
+     "default": "False"
+    },
+    {
+     "name": "CSys",
+     "type": "string",
+     "dir": "in",
+     "optional": true,
+     "default": "'Global'"
     },
     {
      "name": "ItemType",
@@ -46233,6 +47329,71 @@
      "name": "Color",
      "type": "ref int[]",
      "dir": "inout"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "DeleteStory": [
+    {
+     "name": "Name",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "KeepStructure",
+     "type": "bool",
+     "dir": "in"
+    },
+    {
+     "name": "pRetVal",
+     "type": "ref int",
+     "dir": "out"
+    }
+   ],
+   "AddStory": [
+    {
+     "name": "InsertAboveStory",
+     "type": "string",
+     "dir": "in"
+    },
+    {
+     "name": "StoryHeight",
+     "type": "double",
+     "dir": "in"
+    },
+    {
+     "name": "UserNames",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "StoryNames",
+     "type": "ref string[]",
+     "dir": "inout"
+    },
+    {
+     "name": "NumberStories",
+     "type": "int",
+     "dir": "in",
+     "optional": true,
+     "default": "1"
+    },
+    {
+     "name": "KeepElevations",
+     "type": "bool",
+     "dir": "in",
+     "optional": true,
+     "default": "False"
+    },
+    {
+     "name": "ReplicateStory",
+     "type": "string",
+     "dir": "in",
+     "optional": true,
+     "default": "''"
     },
     {
      "name": "pRetVal",

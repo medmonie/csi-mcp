@@ -1,6 +1,6 @@
 # CSI API coverage by MCP action
 
-Generated 2026-12-08 07:03 by tools/gen_coverage.py from the server source and the type-library dump in docs/api/. Static analysis: an action lists the CSI methods its handler and the server functions it refers to use, in any program branch; names built at run time are not seen. Per method: [api/coverage.csv](api/coverage.csv).
+Generated 2026-12-15 13:01 by tools/gen_coverage.py from the server source and the type-library dump in docs/api/. Static analysis: an action lists the CSI methods its handler and the server functions it refers to use, in any program branch; names built at run time are not seen. Per method: [api/coverage.csv](api/coverage.csv).
 
 | action | programs | CSI methods | methods |
 |---|---|---|---|

@@ -112,6 +112,7 @@ cAreaElm,GetThickness,x,x,x,,
 cAreaElm,GetTransformationMatrix,x,x,x,,
 cAreaObj,AddByCoord,x,x,x,x,create_areas;divide_areas;merge_areas;replicate_objects
 cAreaObj,AddByPoint,x,x,x,x,create_areas
+cAreaObj,AddMultipleByCoord,x,,x,,
 cAreaObj,ChangeName,x,x,x,,
 cAreaObj,Count,x,x,x,x,connect;export_report;export_tables_to_excel;get_model_status;list_programs;open_or_save_model
 cAreaObj,Delete,x,x,x,x,divide_areas;merge_areas
@@ -527,6 +528,7 @@ cCaseResponseSpectrum,GetLoads,x,x,x,x,define_load_case
 cCaseResponseSpectrum,GetModalCase,x,x,x,x,define_load_case
 cCaseResponseSpectrum,GetModalComb,x,x,x,,
 cCaseResponseSpectrum,GetModalComb_1,x,x,x,x,define_load_case;set_load_case_options
+cCaseResponseSpectrum,GetSignMethod,x,,x,,
 cCaseResponseSpectrum,SetCase,x,x,x,x,define_load_case
 cCaseResponseSpectrum,SetDampConstant,,x,,x,define_load_case
 cCaseResponseSpectrum,SetDampInterpolated,,x,,,
@@ -539,6 +541,7 @@ cCaseResponseSpectrum,SetLoads,x,x,x,x,define_load_case
 cCaseResponseSpectrum,SetModalCase,x,x,x,x,define_load_case
 cCaseResponseSpectrum,SetModalComb,,x,,,
 cCaseResponseSpectrum,SetModalComb_1,,x,,x,define_load_case;set_load_case_options
+cCaseResponseSpectrum,SetSignMethod,x,,x,,
 cCaseStaticLinear,GetInitialCase,x,x,x,,
 cCaseStaticLinear,GetLoads,x,x,x,,
 cCaseStaticLinear,SetCase,x,x,x,x,define_load_case
@@ -621,7 +624,7 @@ cCaseSteadyState,SetInitialCase,,x,,,
 cCaseSteadyState,SetLoads,,x,,,
 cCombo,Add,x,x,x,x,define_combination
 cCombo,AddDesignDefaultCombos,x,x,x,x,set_design_settings
-cCombo,AddDesignDefaultCombos_1,,,x,x,set_design_settings
+cCombo,AddDesignDefaultCombos_1,x,,x,x,set_design_settings
 cCombo,ChangeName,,x,,,
 cCombo,Count,,x,,x,connect;export_report;export_tables_to_excel;get_model_status;list_programs;open_or_save_model
 cCombo,CountCase,,x,,,
@@ -741,6 +744,10 @@ cDCoAS_3600_2018,GetOverwrite,x,,x,,
 cDCoAS_3600_2018,GetPreference,x,,x,,
 cDCoAS_3600_2018,SetOverwrite,x,,x,,
 cDCoAS_3600_2018,SetPreference,x,,x,,
+cDCoBNBC_2020,GetOverwrite,x,,x,,
+cDCoBNBC_2020,GetPreference,x,,x,,
+cDCoBNBC_2020,SetOverwrite,x,,x,,
+cDCoBNBC_2020,SetPreference,x,,x,,
 cDCoBS8110_97,GetOverwrite,x,x,x,,
 cDCoBS8110_97,GetPreference,x,x,x,,
 cDCoBS8110_97,SetOverwrite,x,x,x,,
@@ -793,10 +800,10 @@ cDCoKCI_1999,GetOverwrite,,x,,,
 cDCoKCI_1999,GetPreference,,x,,,
 cDCoKCI_1999,SetOverwrite,,x,,,
 cDCoKCI_1999,SetPreference,,x,,,
-cDCoKDS1420_2022,GetOverwrite,,,x,,
-cDCoKDS1420_2022,GetPreference,,,x,,
-cDCoKDS1420_2022,SetOverwrite,,,x,,
-cDCoKDS1420_2022,SetPreference,,,x,,
+cDCoKDS1420_2022,GetOverwrite,x,,x,,
+cDCoKDS1420_2022,GetPreference,x,,x,,
+cDCoKDS1420_2022,SetOverwrite,x,,x,,
+cDCoKDS1420_2022,SetPreference,x,,x,,
 cDCoMexican_RCDF_2004,GetOverwrite,x,x,x,,
 cDCoMexican_RCDF_2004,GetPreference,x,x,x,,
 cDCoMexican_RCDF_2004,SetOverwrite,x,x,x,,
@@ -1312,6 +1319,7 @@ cFile,OpenFile,x,x,x,x,assign_added_mass;assign_area_edge_constraint;assign_area
 cFile,Save,x,x,x,x,assign_added_mass;assign_area_edge_constraint;assign_area_load;assign_area_overwrites;assign_area_properties;assign_area_wind_pressure;assign_cable_loads;assign_coupled_springs;assign_design_procedure;assign_frame_advanced;assign_frame_extras;assign_frame_hinges;assign_frame_properties;assign_frame_tc_limits;assign_lateral_bracing;assign_link_load;assign_link_local_axes;assign_panel_zone;assign_pier_spandrel;assign_point_local_axes;assign_point_or_frame_load;assign_point_properties;assign_solid_properties;assign_special_load;assign_strain_or_gravity_load;assign_support_displacement;assign_temperature_load;build_model_from_spec;call_api_read;change_connectivity;connect;connect_points;create_areas;create_cables;create_frame_element;create_frames;create_links;create_points;create_solids;create_strips;create_tendon_objects;create_tendons;define_advanced_load_case;define_area_section;define_auto_select_list;define_cable_property;define_code_spectrum;define_combination;define_constraint;define_cracked_load_case;define_deck_section;define_diaphragm;define_frame_section;define_function;define_generalized_displacement;define_grid_system;define_joint_pattern;define_lane;define_layered_shell;define_link_property;define_load_case;define_load_pattern;define_material;define_moving_load_case;define_nonlinear_link_property;define_nonprismatic_section;define_plane_section;define_section_cut;define_section_designer_section;define_solid_property;define_special_function;define_spring_property;define_staged_construction;define_stories;define_tendon_property;define_vehicles;delete_loads;delete_objects;delete_results;describe_auto_load_code;describe_code_spectrum;describe_hinge_tables;design_operations;disconnect;divide_areas;divide_frames;edit_database_table;expand_shrink_areas;export_model_snapshot;export_report;export_tables_to_excel;extrude_objects;get_analysis_elements;get_analysis_log;get_analysis_summary;get_combo_details;get_definition_details;get_design_forces;get_design_results;get_design_settings;get_detailing_results;get_grids;get_groups;get_load_case_details;get_mass_source;get_model_status;get_object_assignments;get_objects;get_results;get_selected;get_stories;join_frames;list_available_tables;list_definitions;list_programs;manage_towers;merge_areas;merge_points;move_objects;new_model;open_or_save_model;query_database_table;replicate_objects;reset_modifiers;run_analysis;run_design;run_detailing;select_objects;set_analysis_options;set_area_mesh;set_area_section_design;set_auto_load;set_auto_seismic;set_auto_wind;set_cracking_analysis_options;set_design_settings;set_frame_rebar;set_group;set_link_property_options;set_load_case_options;set_mass_source;set_material_damping;set_material_orthotropic;set_material_stress_strain;set_material_time_dependence;set_point_coordinates;set_seismic_coefficient;set_solver_options;set_units;set_wind_user_loads;snapshot_model;trim_or_extend_frame
 cFrameObj,AddByCoord,x,x,x,x,create_frame_element;create_frames
 cFrameObj,AddByPoint,x,x,x,x,create_frames;divide_frames;replicate_objects
+cFrameObj,AddMultipleByCoord,x,,x,,
 cFrameObj,ChangeName,x,x,x,,
 cFrameObj,Count,x,x,x,x,connect;export_report;export_tables_to_excel;get_model_status;list_programs;open_or_save_model
 cFrameObj,Delete,x,x,x,x,join_frames
@@ -1563,13 +1571,17 @@ cGridSys,Count,x,,x,,
 cGridSys,Delete,x,,x,,
 cGridSys,GetGridSys,x,,x,,
 cGridSys,GetGridSysCartesian,x,,x,,
+cGridSys,GetGridSysCartesian_1,x,,x,,
 cGridSys,GetGridSysCylindrical,x,,x,,
+cGridSys,GetGridSysCylindrical_1,x,,x,,
 cGridSys,GetGridSysType,x,,x,,
 cGridSys,GetGridSys_2,x,,x,x,define_grid_system;export_report;get_grids
 cGridSys,GetNameList,x,,x,x,export_report;get_grids
 cGridSys,GetNameTypeList,x,,x,,
 cGridSys,GetTransformationMatrix,x,,x,,
 cGridSys,SetGridSys,x,,x,x,define_grid_system
+cGridSys,SetGridSysCartesian_1,x,,x,,
+cGridSys,SetGridSysCylindrical_1,x,,x,,
 cGroup,ChangeName,,x,,,
 cGroup,Clear,,x,,,
 cGroup,Count,x,x,x,,
@@ -1822,6 +1834,7 @@ cPointObj,GetLabelNameList,x,,x,,
 cPointObj,GetLoadDispl,x,x,x,x,assign_support_displacement
 cPointObj,GetLoadForce,x,x,x,x,assign_area_properties;assign_frame_properties;assign_point_properties;define_combination;define_frame_section;define_joint_pattern;define_load_case;define_material;export_model_snapshot;export_report;get_combo_details;get_definition_details;get_groups;get_load_case_details;get_object_assignments;get_objects;get_selected
 cPointObj,GetLoadForceWithGUID,,x,,,
+cPointObj,GetLoadForce_1,x,,x,,
 cPointObj,GetLocalAxes,x,x,x,x,assign_point_local_axes
 cPointObj,GetLocalAxesAdvanced,,x,,,
 cPointObj,GetMass,x,x,x,x,assign_area_properties;assign_frame_properties;assign_point_properties;define_combination;define_frame_section;define_joint_pattern;define_load_case;define_material;export_model_snapshot;export_report;get_combo_details;get_definition_details;get_groups;get_load_case_details;get_object_assignments;get_objects;get_selected
@@ -1846,6 +1859,7 @@ cPointObj,SetGroupAssign,x,x,x,,
 cPointObj,SetLoadDispl,x,x,x,x,assign_support_displacement
 cPointObj,SetLoadForce,x,x,x,x,assign_point_or_frame_load
 cPointObj,SetLoadForceWithGUID,,x,,,
+cPointObj,SetLoadForce_1,x,,x,,
 cPointObj,SetLocalAxes,,x,,x,assign_point_local_axes
 cPointObj,SetLocalAxesAdvanced,,x,,,
 cPointObj,SetMass,x,x,x,x,assign_point_properties
@@ -2397,6 +2411,8 @@ cSpandrelLabel,GetNameList,x,,x,,
 cSpandrelLabel,GetSectionProperties,x,,x,,
 cSpandrelLabel,GetSpandrel,x,,x,,
 cSpandrelLabel,SetSpandrel,x,,x,x,assign_pier_spandrel
+cStory,AddStory,x,,,,
+cStory,DeleteStory,x,,,,
 cStory,GetElevation,x,,x,x,create_strips;create_tendons
 cStory,GetGUID,x,,x,,
 cStory,GetHeight,x,,x,,

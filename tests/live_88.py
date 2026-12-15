@@ -73,7 +73,7 @@ def model(sw, tag, story=3.0):
 
 
 def pattern(S, name):
-    show(f"pattern {name}", "define_load_pattern", {**S, "units": U, "name": name, "type": "other",
+    show(f"pattern {name}", "define_load_pattern", {**S, "name": name, "type": "other",
                                                     "self_weight_multiplier": 0.0}, limit=120)
 
 
@@ -105,7 +105,7 @@ def part1(sw):
     pattern(S, "F")
     show("tip force", "assign_point_or_frame_load", {**S, "units": U, "target_type": "point", "object_names": [kt],
                                                      "load_pattern": "F", "direction": "X", "values": [F]})
-    show("STEP", "define_function", {**S, "units": U, "name": "STEP", "kind": "time_history",
+    show("STEP", "define_function", {**S, "name": "STEP", "kind": "time_history",
                                      "points": [[0.0, 1.0], [10.0, 1.0]]}, limit=300)
     r = show("THL", "define_advanced_load_case", {**S, "units": U, "name": "THL", "type": "linear_direct_history",
                                                   "loads": [{"name": "F", "function": "STEP"}], "steps": 600,

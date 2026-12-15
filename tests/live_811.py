@@ -96,7 +96,7 @@ def part_tc(sw):
          limit=200)
     show("node N held in Y and rotation", "assign_point_properties", {
         **S, "units": U, "point_names": [n], "restraint": [False, True, False, True, True, True]}, limit=200)
-    show("pattern", "define_load_pattern", {**S, "units": U, "name": "PH", "type": "other",
+    show("pattern", "define_load_pattern", {**S, "name": "PH", "type": "other",
                                             "self_weight_multiplier": 0.0}, limit=200)
     show("H at N", "assign_point_or_frame_load", {**S, "units": U, "target_type": "point", "object_names": [n],
                                                  "load_pattern": "PH", "direction": "X", "values": [H]}, limit=200)
@@ -135,7 +135,7 @@ def part_axes():
              limit=400)
     check(f"{sw}: point local axes read back [90, 0, 0]", ok(r) and r["read_back"][b1]["angles"] == [90.0, 0.0, 0.0],
           r)
-    show("pattern", "define_load_pattern", {**S, "units": U, "name": "PX", "type": "other",
+    show("pattern", "define_load_pattern", {**S, "name": "PX", "type": "other",
                                             "self_weight_multiplier": 0.0}, limit=200)
     show("10 kN +X at the tops", "assign_point_or_frame_load", {**S, "units": U, "target_type": "point",
                                                                 "object_names": [t1, t2], "load_pattern": "PX",

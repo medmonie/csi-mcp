@@ -195,8 +195,8 @@ def summary(data: dict, probe: dict, used: dict | None = None) -> None:
     iface_to_prop = {iface: prop for p in PROGRAMS for prop, iface in sap_props[p].items()}
     lines = ["# CSI API capability matrix", "",
              f"Updated {time.strftime('%Y-%m-%d %H:%M')}. Interfaces and methods: tools/gen_api_matrix.py, from the "
-             "type libraries installed on the PC with the CSI programs (ETABS 23.2, SAP2000 27.1, SAFE 23.3 when "
-             "dumped on 26 Nov 2026). Full member list with signatures: [api/methods.csv](api/methods.csv); per "
+             "type libraries installed on the PC with the CSI programs (ETABS 24.0, SAP2000 27.1, SAFE 24.0 when "
+             "dumped on 15 Dec 2026). Full member list with signatures: [api/methods.csv](api/methods.csv); per "
              "library: api/<lib>.json; run-time probe: api/runtime_probe.json.", "",
              "Methods per interface in each program's library, and whether the SapModel property that returns it "
              "answered at run time (blank model, hidden instance). A method present in SAFE's library is not proof "
