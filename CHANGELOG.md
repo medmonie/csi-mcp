@@ -59,8 +59,10 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
     direction with arrows onto them, values at the ends of a varying load and the middle of a uniform one, point
     and joint loads as single arrows with the value at the tail, area loads as the value at the centre (SAP2000:
     the global vector "0, 0, -4"), black ink (SAP2000 blue), global axes, title "Load Assigns (pattern) [units]"
-    and the load directions. Values read back equal the assigned ones in all three. load_view plan keeps the plan
-    per level (areas coloured by value, frame loads laid flat), with grids. Also in export_report plots.
+    and the load directions. Values read back equal the assigned ones in all three. load_view both (default) adds
+    the plan per level as the programs' plan view (Plan View - level - Z, values only for gravity, SAP2000 area
+    vector, in-plane joint forces as arrows, Fz marked), areas coloured by value, frame loads laid flat with arrows,
+    grids; load_view 3d or plan gives one of them. Also in export_report plots.
   - Run flags and active DOF were already in set_analysis_options; checked again live in all three.
   - Tool description budget 21 000 characters per program (was 20 000) for the new actions.
 - MAT_TYPES: 9 = Soil. Stale units arguments removed from live_86 / live_88 / live_811.

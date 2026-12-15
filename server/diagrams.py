@@ -1025,13 +1025,18 @@ LOAD_FILLS = ("#f6d7a7", "#c5e3f6", "#d3f0c2", "#f3c4d6", "#e2d4f5", "#fbe7a1", 
 
 
 def load_plan(geo: dict[str, Any], z: float, loads: dict[str, list], w: float, h: float,
-              overlay: dict[str, Any] | None = None):
+              overlay: dict[str, Any] | None = None, style: str = "ETABS"):
     """One load pattern at one level, as the programs' load assign display in plan: areas coloured by their uniform
     load (legend of the values), frame distributed loads as trapezoids across the frame (height to scale, values
     at the ends), frame point loads and joint loads as arrows with their values. loads = {'areas': [(name, value,
     dir)], 'frames': [(name, rd1, rd2, v1, v2, dir)], 'frame_points': [(name, rd, value, dir)], 'points': [(name,
-    text)]} for this pattern. Returns (drawing, counts)."""
+    [F1..M3]) or (name, text)]} for this pattern. Labels as the programs' plan view: the value alone for gravity
+    loads (the direction is in the title), area loads at the centre (SAP2000: the global vector), joint forces in
+    the plan as arrows with the value, Fz as a marked joint with its value; black ink (SAP2000 blue). Returns
+    (drawing, counts)."""
     from reportlab.graphics.shapes import Circle, Line, Polygon, Rect
+    ink = LOAD_INK.get(style, "#111111")
+    lab = lambda val, di: _fmt(val) if di == "Gravity" else f"{_fmt(val)} {di}"  # noqa: E731
     d = _drawing(w, h)
     at = lambda zz: abs(zz - z) < TOL  # noqa: E731
     areas = [a for a in geo["areas"] if at(a["z_min"]) and at(a["z_max"])]
@@ -1056,8 +1061,12 @@ def load_plan(geo: dict[str, Any], z: float, loads: dict[str, list], w: float, h
         col = fill.get((round(k[0], 6), k[1])) if k else None
         d.add(Polygon(flat, fillColor=_c(col or "#f4f4f4"), strokeColor=_c(GREY), strokeWidth=0.3))
         if k:
-            area_labels.append((sum(flat[0::2]) / (len(flat) / 2), sum(flat[1::2]) / (len(flat) / 2) - 2,
-                                f"{_fmt(k[0])} {k[1]}".strip()))
+            if style == "SAP2000":
+                vec = load_dir_vector(k[1], (None, None, _area_normal(a["coords"])))  # type: ignore[arg-type]
+                txt = ", ".join(_fmt(round(k[0] * c, 10) + 0.0) for c in vec)
+            else:
+                txt = lab(k[0], k[1])
+            area_labels.append((sum(flat[0::2]) / (len(flat) / 2), sum(flat[1::2]) / (len(flat) / 2) - 2, txt))
     draw_overlay(d, v, overlay, xy)
     for f in frames:
         (x1, y1), (x2, y2) = v(f["x1"], f["y1"]), v(f["x2"], f["y2"])
@@ -1080,38 +1089,59 @@ def load_plan(geo: dict[str, Any], z: float, loads: dict[str, list], w: float, h
         q1 = (p1[0] + nx * k_ * abs(v1), p1[1] + ny * k_ * abs(v1))
         q2 = (p2[0] + nx * k_ * abs(v2), p2[1] + ny * k_ * abs(v2))
         poly = [c for q in (p1, p2, q2, q1) for c in v(*q)]
-        d.add(Polygon(poly, fillColor=_c("#fbd3b6"), strokeColor=_c(LOAD), strokeWidth=0.5))
-        txt = _fmt(v1) if abs(v1 - v2) < 1e-9 else f"{_fmt(v1)} / {_fmt(v2)}"
-        mx, my = v((q1[0] + q2[0]) / 2, (q1[1] + q2[1]) / 2)
-        labels.append((mx, my + 1.5, f"{txt} {di}".strip(), "middle"))
+        d.add(Polygon(poly, fillColor=_c("#f1f1f1"), strokeColor=_c(ink), strokeWidth=0.5))
+        for i in range(1, 8):                       # arrows onto the frame, as the programs' diagrams
+            r = i / 8
+            b0 = (p1[0] + (p2[0] - p1[0]) * r, p1[1] + (p2[1] - p1[1]) * r)
+            t0 = (q1[0] + (q2[0] - q1[0]) * r, q1[1] + (q2[1] - q1[1]) * r)
+            if math.dist(b0, t0) > 1e-9:
+                _arrow(d, v(*t0), v(*b0), ink, head=1.8, width=0.35)
+        if abs(v1 - v2) < 1e-9:
+            mx, my = v((q1[0] + q2[0]) / 2, (q1[1] + q2[1]) / 2)
+            labels.append((mx, my + 1.5, lab(v1, di), "middle"))
+        else:
+            for q, val in ((q1, v1), (q2, v2)):
+                mx, my = v(*q)
+                labels.append((mx, my + 1.5, lab(val, di), "middle"))
     for n, rd, val, di in loads.get("frame_points", []):
         f = byname.get(n)
         if not f:
             continue
         x, y = v(f["x1"] + (f["x2"] - f["x1"]) * rd, f["y1"] + (f["y2"] - f["y1"]) * rd)
-        d.add(Polygon([x, y, x - 2.2, y + 5, x + 2.2, y + 5], fillColor=_c(LOAD), strokeColor=None))
-        labels.append((x, y + 6.5, f"{_fmt(val)} {di}".strip(), "middle"))
+        d.add(Polygon([x, y, x - 2.2, y + 5, x + 2.2, y + 5], fillColor=_c("#111111"), strokeColor=None))
+        labels.append((x, y + 6.5, lab(val, di), "middle"))
     npt = 0
-    for n, txt in loads.get("points", []):
+    for n, f6 in loads.get("points", []):
         p = pts.get(n)
         if not p:
             continue
         npt += 1
         x, y = v(p["x"], p["y"])
-        d.add(Circle(x, y, 2.0, fillColor=_c(NEG), strokeColor=None))
-        d.add(Line(x, y + 2, x + 6, y + 8, strokeColor=_c(NEG), strokeWidth=0.6))
-        labels.append((x + 7, y + 8.5, txt, "start"))
+        if isinstance(f6, str):
+            d.add(Circle(x, y, 2.0, fillColor=_c(NEG), strokeColor=None))
+            labels.append((x + 7, y + 8.5, f6, "start"))
+            continue
+        for k, (ux, uy) in enumerate(((1, 0), (0, 1))):          # in-plane forces: arrows onto the joint
+            if abs(f6[k]) > 1e-12:
+                sg = 1 if f6[k] > 0 else -1
+                t = (x - ux * 18 * sg, y - uy * 18 * sg)
+                _arrow(d, t, (x, y), "#111111", head=2.8, width=0.7)
+                labels.append((t[0] - 2 * ux * sg, t[1] + 2 - (6 if uy and sg > 0 else 0), _fmt(abs(f6[k])),
+                               "middle"))
+        if abs(f6[2]) > 1e-12:                               # out of the plan: marked joint with Fz
+            d.add(Circle(x, y, 2.6, fillColor=None, strokeColor=_c("#111111"), strokeWidth=0.7))
+            d.add(Circle(x, y, 0.9, fillColor=_c("#111111"), strokeColor=None))
+            labels.append((x + 4, y - 8, f"Fz {_fmt(f6[2])}", "start"))
+        mom = ", ".join(f"M{k - 2} {_fmt(f6[k])}" for k in range(3, 6) if abs(f6[k]) > 1e-12)
+        if mom:
+            labels.append((x + 4, y - 15, mom, "start"))
     for x, y, txt in area_labels[:LABEL_CAP]:
         _text(d, x, y, txt, 5.5, DARK)
     for x, y, txt, anchor in labels[:LABEL_CAP]:
         d.add(Rect(x - (len(txt) * 1.45 if anchor == "middle" else 0), y - 1.2, len(txt) * 2.9, 6.6,
                    fillColor=_c("#ffffff"), strokeColor=None))
-        _text(d, x, y, txt, 5.2, LOAD if anchor == "middle" else NEG, anchor)
-    leg = [(fill[k], f"{_fmt(k[0])} {k[1]}".strip()) for k in vals[:8]]
-    if fl:
-        leg.append(("#fbd3b6", "frame loads"))
-    if npt:
-        leg.append((NEG, "joint loads"))
+        _text(d, x, y, txt, 5.2, ink if anchor == "middle" else "#111111", anchor)
+    leg = [(fill[k], lab(k[0], k[1])) for k in vals[:8]]
     _legend(d, w, leg)
     return d, (sum(1 for a in areas if a["name"] in aval), len(fl), npt)
 

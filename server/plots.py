@@ -58,8 +58,8 @@ class PlotP(Params):
         "loads, joint loads), as the programs' load assign display"))
     load_patterns: list[str] | None = Field(default=None, max_length=40, description=(
         "loads: the load patterns to draw (default every pattern that has loads)"))
-    load_view: Literal["3d", "plan"] = Field(default="3d", description=(
-        "loads: 3d = the whole model per pattern as the programs' 3-D load assign display (load diagrams and arrows "
+    load_view: Literal["both", "3d", "plan"] = Field(default="both", description=(
+        "loads: both (default) = 3d and plan | 3d = the whole model per pattern as the programs' 3-D load assign display (load diagrams and arrows "
         "in the load direction, values; SAP2000 area loads as the global vector) | plan = per level in plan, areas "
         "coloured by value and frame loads laid flat"))
     load_case_or_combo: str | None = Field(default=None, min_length=1, description=(
@@ -696,9 +696,10 @@ def _loads(p: PlotP, sap: Any, sw: str, u: dict, out: dict[str, Any], plan: "_Pl
     if not pats:
         raise CSIValidationError("No loads are assigned in the model.")
     geo = plan.geo()
-    if p.load_view == "3d":
+    if p.load_view in ("3d", "both"):
         _loads_3d(p, raw, pats, geo, sw, u, out)
-        return
+        if p.load_view == "3d":
+            return
     stories = _stories(sap)
     zof = {q["name"]: q["z"] for q in geo["points"]}
     fz = {f["name"]: (f["z1"], f["z2"]) for f in geo["frames"]}
@@ -727,9 +728,7 @@ def _loads(p: PlotP, sap: Any, sw: str, u: dict, out: dict[str, Any], plan: "_Pl
                     off += 1
         for n, pt, f in raw["points"]:
             if pt == pat and n in zof:
-                txt = ", ".join(f"{k} {dg._fmt(x)}" for k, x in zip(("F1", "F2", "F3", "M1", "M2", "M3"), f)
-                                if abs(x) > 1e-12)
-                per[round(zof[n], 3)]["points"].append((n, txt or "0"))
+                per[round(zof[n], 3)]["points"].append((n, f))
         if off:
             out["skipped"].append((f"loads {pat}", f"{off} loads on walls / columns (not horizontal) are not drawn "
                                                    "in plan"))
@@ -742,8 +741,12 @@ def _loads(p: PlotP, sap: Any, sw: str, u: dict, out: dict[str, Any], plan: "_Pl
             if len(out["files"]) >= p.max_plots:
                 out["skipped"].append((f"loads {pat} - {where}", f"max_plots {p.max_plots} reached"))
                 continue
-            d, (na, nf, npt) = dg.load_plan(geo, z, per[z], W, H, plan.overlay(z) if plan_on else None)
-            title = f"Loads {pat} - {where} ({u['force']}, {u['length']})"
+            d, (na, nf, npt) = dg.load_plan(geo, z, per[z], W, H, plan.overlay(z) if plan_on else None, sw)
+            dirs = sorted({x[-1] for k in ("areas", "frames", "frame_points") for x in per[z].get(k, [])})
+            f_, l_ = u["force"], u["length"]
+            lv = where if where.startswith("Z =") else f"{where} - Z = {dg._fmt(z)}"
+            title = (f"Plan View - {lv} ({l_})  Load Assigns ({pat})  "
+                     f"[{f_}/{l_}\u00b2, {f_}/{l_}, {f_}]  {', '.join(dirs) or 'Global'}")
             _title(d, title)
             out["files"].append({"path": _save(d, f"{sw}_loads_{pat}_{where}"), "title": title,
                                  "component": pat, "where": where, "loaded_areas": na, "loaded_frames": nf,

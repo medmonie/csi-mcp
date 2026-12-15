@@ -4,6 +4,8 @@ from PIL import Image, ImageDraw, ImageFont
 T = Path(sys.argv[1]); O = Path(sys.argv[2])
 f = lambda k: next(T.glob(f"*{k}*"))
 mcp = {s: sorted((O / "plots").glob(f"{s}_loads_LL_3D_*.png"))[-1] for s in ("ETABS", "SAP2000", "SAFE")}
+mcp_plan = {s: sorted(x for x in (O / "plots").glob(f"{s}_loads_LL_*.png") if "_3D_" not in x.name)[-1]
+            for s in ("ETABS", "SAP2000", "SAFE")}
 sheets = {"ETABS": [("ETABS 24: 3-D View, Frame Span Loads (LL)", f("1797340200588")),
                     ("ETABS 24: 3-D View, Joint Loads (LL)", f("1797340226765")),
                     ("ETABS 24: Plan, Uniform Loads Gravity (LL) kN/m2", f("1797340173824"))],
@@ -17,7 +19,9 @@ except OSError:
 H = 820
 for sw, progs in sheets.items():
     ims = [(t, Image.open(p).convert("RGB")) for t, p in progs] + [(f"CSI MCP plot_results loads (3d) - {sw}",
-                                                                      Image.open(mcp[sw]).convert("RGB"))]
+                                                                      Image.open(mcp[sw]).convert("RGB")),
+                                                                     (f"CSI MCP plot_results loads (plan) - {sw}",
+                                                                      Image.open(mcp_plan[sw]).convert("RGB"))]
     ims = [(t, im.resize((int(im.width * H / im.height), H))) for t, im in ims]
     W = sum(im.width for _, im in ims) + 20 * (len(ims) + 1)
     sheet = Image.new("RGB", (W, H + 70), "white")

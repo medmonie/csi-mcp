@@ -82,13 +82,17 @@ def run(sw):
                                                 "object_names": [pts[(12.0, 8.0, z)]], "load_pattern": "LL",
                                                 "values": [10.0, 0, -30.0, 0, 0, 0]}, limit=80)
     show("save", "open_or_save_model", {**S, "action": "save"}, limit=50)
-    lp = show("loads plot", "plot_results", {**S, "units": U, "plot": "loads", "load_patterns": ["LL"]}, limit=2000)
+    lp = show("loads plot", "plot_results", {**S, "units": U, "plot": "loads", "load_patterns": ["LL"],
+                                             "load_view": "3d"}, limit=2000)
     f = lp.get("files", []) if ok(lp) else []
     check(f"{sw}: load plot", len(f) == 1 and f[0]["loaded_areas"] == 2 and f[0]["loaded_frames"] == 4
           and f[0]["loaded_points"] == 1, lp)
     pl = show("plan view", "plot_results", {**S, "units": U, "plot": "loads", "load_patterns": ["LL"],
                                             "load_view": "plan"}, limit=600)
-    check(f"{sw}: plan view still there", ok(pl) and len(pl.get("files", [])) == 1, pl)
+    check(f"{sw}: plan view", ok(pl) and len(pl.get("files", [])) == 1 and pl["files"][0]["loaded_points"] == 1, pl)
+    bo = show("both views", "plot_results", {**S, "units": U, "plot": "loads", "load_patterns": ["LL"]}, limit=600)
+    check(f"{sw}: default gives 3-D and plan", ok(bo) and [x["where"] == "3-D" for x in bo["files"]] == [True, False],
+          bo)
     import plots
     raw = plots.read_loads_raw(sap)
     got = {"areas": sorted(round(x[2], 6) for x in raw["areas"] if x[1] == "LL"),
