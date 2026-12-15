@@ -17,7 +17,7 @@ from typing import Any, Literal
 from pydantic import Field, model_validator
 
 from actions import Params, _dry, action, bridge
-from csi_bridge import CSIValidationError, api_call, as_list, describe_units
+from csi_bridge import CSIApiError, CSIValidationError, api_call, as_list, describe_units
 from model_read import _try
 from modelling import _start_edit, _targets
 from objects import GROUP, MAX, _EditP
@@ -27,16 +27,16 @@ DOF = ["U1", "U2", "U3", "R1", "R2", "R3"]
 
 # type -> (Set / Get method suffix, per-direction parameters in API order, scalar parameters in API order, programs)
 TYPES: dict[str, tuple[str, list[str], list[str], str]] = {
-    "damper": ("Damper", ["k", "c", "c_exp"], [], "ES"),
-    "damper_bilinear": ("DamperBilinear", ["k", "c", "c_yield", "force_limit"], [], "ES"),
-    "damper_friction_spring": ("DamperFrictionSpring", ["k", "k1", "k2", "u0", "us", "direction"], [], "ES"),
+    "damper": ("Damper", ["k", "c", "c_exp"], [], "ESF"),
+    "damper_bilinear": ("DamperBilinear", ["k", "c", "c_yield", "force_limit"], [], "ESF"),
+    "damper_friction_spring": ("DamperFrictionSpring", ["k", "k1", "k2", "u0", "us", "direction"], [], "ESF"),
     "damper_linear_exponential": ("DamperLinearExponential", ["k", "c", "c_exp", "force_limit"], [], "S"),
-    "plastic_wen": ("PlasticWen", ["k", "yield_force", "ratio", "exp"], [], "ES"),
-    "rubber_isolator": ("RubberIsolator", ["k", "yield_force", "ratio"], [], "ES"),
-    "friction_isolator": ("FrictionIsolator", ["k", "slow", "fast", "rate", "radius"], ["damping"], "ES"),
+    "plastic_wen": ("PlasticWen", ["k", "yield_force", "ratio", "exp"], [], "ESF"),
+    "rubber_isolator": ("RubberIsolator", ["k", "yield_force", "ratio"], [], "ESF"),
+    "friction_isolator": ("FrictionIsolator", ["k", "slow", "fast", "rate", "radius"], ["damping"], "ESF"),
     "tc_friction_isolator": ("TCFrictionIsolator", ["k", "slow", "fast", "rate", "radius", "slow_t", "fast_t",
-                                                     "rate_t"], ["kt", "dis", "dist", "damping"], "ES"),
-    "multilinear_plastic": ("MultiLinearPlastic", [], [], "ES"),
+                                                     "rate_t"], ["kt", "dis", "dist", "damping"], "ESF"),
+    "multilinear_plastic": ("MultiLinearPlastic", [], [], "ESF"),
     "triple_pendulum": ("TriplePendulumIsolator", [], [], "S"),
 }
 PARAM_DOC = {
@@ -222,7 +222,7 @@ def read_nl_link(sap: Any, name: str, kind: str) -> dict[str, Any] | None:
         "bilinear, friction spring[[S: , linear exponential]]), plastic (Wen), multi-linear plastic (kinematic / "
         "Takeda / pivot), rubber / friction / tension-compression friction isolators. Effective stiffness for linear "
         "cases, nonlinear parameters per direction (from the designer); read back.", "Definitions",
-        "edit", NLLinkP, programs="ES")
+        "edit", NLLinkP, programs="ESF")
 def define_nonlinear_link_property(p: NLLinkP) -> dict[str, Any]:
     meth, per, scal, progs = TYPES[p.type]
     if p.software[0] not in progs:
@@ -322,11 +322,14 @@ class LinkOptP(_EditP):
         "line springs: the length the property is defined for (0 = per unit length is not used)"))
     defined_for_area: float | None = Field(default=None, ge=0, description=(
         "area springs: the area the property is defined for"))
+    acceptance: dict[str, Any] | None = Field(default=None, description=(
+        "[[EF:acceptance criteria (performance-based design): {type: force | deformation, symmetric: bool, criteria: "
+        "{U1 ... R3: [IO, LS, CP] or [IO, LS, CP, IO-, LS-, CP-]}} - directions left out are inactive]]"))
 
     @model_validator(mode="after")
     def _check(self) -> "LinkOptP":
         if all(v is None for v in (self.weight, self.mass, self.rotational_inertia, self.pdelta,
-                                   self.defined_for_length, self.defined_for_area)):
+                                   self.defined_for_length, self.defined_for_area, self.acceptance)):
             raise ValueError("give weight / mass / rotational_inertia, pdelta and / or defined_for_length / area")
         return self
 
@@ -342,13 +345,20 @@ def read_link_options(sap: Any, name: str) -> dict[str, Any]:
     o = _try(sap, "PropLink.GetSpringData", name, 0.0, 0.0)
     if o:
         out.update(defined_for_length=float(o[0]), defined_for_area=float(o[1]))
+    o = _try(sap, "PropLink.GetAcceptanceCriteria", name)
+    if o and len(o) >= 9:
+        act = [bool(x) for x in as_list(o[2])]
+        cols = [[float(x) for x in as_list(o[i])] for i in range(3, 9)]
+        out["acceptance"] = {"type": {1: "force", 2: "deformation"}.get(int(o[0]), int(o[0])),
+                             "symmetric": bool(o[1]),
+                             "criteria": {d: [c[i] for c in cols] for i, d in enumerate(DOF) if i < len(act) and act[i]}}
     return out
 
 
 @action("set_link_property_options", "A link property's weight, mass and rotational inertia, P-delta moment "
-        "parameters, and the length / area a line / area spring property is defined for (values from the designer); "
-        "read back.", "Definitions",
-        "edit", LinkOptP, programs="ES")
+        "parameters, and the length / area a line / area spring property is defined for[[EF:, acceptance criteria]] "
+        "(values from the designer); read back.", "Definitions",
+        "edit", LinkOptP, programs="ESF", fields={"acceptance": "EF"})
 def set_link_property_options(p: LinkOptP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     have = bridge.name_list(sap, "PropLink")
@@ -376,6 +386,30 @@ def set_link_property_options(p: LinkOptP) -> dict[str, Any]:
                            else before.get("defined_for_length", 0.0)),
                      float(p.defined_for_area if p.defined_for_area is not None
                            else before.get("defined_for_area", 0.0)))
+        if p.acceptance is not None:
+            a = p.acceptance
+            crit = a.get("criteria") or {}
+            bad = sorted(set(crit) - set(DOF))
+            if bad or a.get("type") not in ("force", "deformation"):
+                raise CSIValidationError("acceptance: type force | deformation and criteria by U1 ... R3.")
+            vals = [[0.0] * 6 for _ in range(6)]
+            for i, d in enumerate(DOF):
+                v = [float(x) for x in crit.get(d, [])]
+                if v and len(v) not in (3, 6):
+                    raise CSIValidationError(f"acceptance {d}: [IO, LS, CP] or six values.")
+                if v:
+                    v = v if len(v) == 6 else v + v
+                    for k in range(6):
+                        vals[k][i] = v[k]
+            try:
+                api_call("PropLink.SetAcceptanceCriteria", pl.SetAcceptanceCriteria, p.name,
+                         1 if a["type"] == "force" else 2, bool(a.get("symmetric", True)), [d in crit for d in DOF],
+                         *vals)
+            except CSIApiError as exc:
+                # ETABS 24 / SAFE 24 apply the criteria, then fail to hand the Active array back ("Unable to cast
+                # System.Boolean to System.Boolean[]", probe_cov2): the read-back below confirms what was kept
+                if "Boolean[]" not in str(exc):
+                    raise
         back = read_link_options(sap, p.name)
     differ = []
     for f in ("weight", "mass", "defined_for_length", "defined_for_area"):

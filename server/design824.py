@@ -20,10 +20,16 @@ from csi_bridge import CSIReadBackError, CSIValidationError, Software, UnitPrese
 from design import COLL, KIND_OPTIONS, _design, _has_method
 from model_read import _names, _r, _try
 
-OPS = ("reset_overwrites", "set_design_section", "set_auto_select_null", "target_displacements", "target_periods")
+OPS = ("reset_overwrites", "set_design_section", "set_auto_select_null", "target_displacements", "target_periods",
+       "delete_results", "rename_request", "request_combinations", "request_auto_combination", "request_groups",
+       "rename_strip", "delete_strip")
+# coverage plan phase 2 (G13): design results, concrete shell design requests, design strips
+REQUEST_OPS = {"rename_request": "ChangeName", "request_combinations": "SetCombo",
+               "request_auto_combination": "SetAutoCombo", "request_groups": "SetGroup"}
+STRIP_OPS = {"rename_strip": "ChangeName", "delete_strip": "Delete"}
 OP_METHOD = {"reset_overwrites": "ResetOverwrites", "set_design_section": "SetDesignSection",
              "set_auto_select_null": "SetAutoSelectNull", "target_displacements": "SetTargetDispl",
-             "target_periods": "SetTargetPeriod"}
+             "target_periods": "SetTargetPeriod", "delete_results": "DeleteResults"}
 ITEM_OBJECT, ITEM_GROUP = 0, 1
 
 
@@ -43,7 +49,14 @@ class DesignOpP(Params):
     kind: Literal[tuple(COLL)] = Field(description="design kind (as get_design_settings)")  # type: ignore[valid-type]
     operation: Literal[OPS] = Field(description=(  # type: ignore[valid-type]
         "reset_overwrites | set_design_section (members + section) | set_auto_select_null (members) | "
-        "target_displacements (items) | target_periods (modal_case + items)"))
+        "target_displacements (items) | target_periods (modal_case + items) | delete_results | concrete_shell: "
+        "rename_request / request_combinations / request_auto_combination (load cases) / request_groups "
+        "(request + new_name / items)[[EF: | concrete_slab: rename_strip / delete_strip (strip + new_name)]]"))
+    request: str | None = Field(default=None, description="concrete_shell: the design request")
+    strip: str | None = Field(default=None, description="[[EF:concrete_slab: the design strip]]")
+    new_name: str | None = Field(default=None, description="rename_request / rename_strip: the new name")
+    items: list[str] | None = Field(default=None, max_length=2000, description=(
+        "request_combinations: combinations | request_auto_combination: load cases | request_groups: groups"))
     names: list[str] | None = Field(default=None, max_length=5000, description="set_design_section / "
                                                                                "set_auto_select_null: frames")
     group: str | None = Field(default=None, description="or a group's frames")
@@ -73,6 +86,18 @@ class DesignOpP(Params):
             raise ValueError("target_displacements needs the items")
         if o == "target_periods" and (not self.target_periods or not self.modal_case):
             raise ValueError("target_periods needs modal_case and the items")
+        if o in REQUEST_OPS:
+            if self.kind != "concrete_shell" or not self.request:
+                raise ValueError(f"{o} is for kind concrete_shell with request")
+            if o == "rename_request" and not self.new_name:
+                raise ValueError("rename_request needs new_name")
+            if o != "rename_request" and not self.items:
+                raise ValueError(f"{o} needs items")
+        if o in STRIP_OPS:
+            if self.kind != "concrete_slab" or not self.strip:
+                raise ValueError(f"{o} is for kind concrete_slab with strip")
+            if o == "rename_strip" and not self.new_name:
+                raise ValueError("rename_strip needs new_name")
         return self
 
 
@@ -93,11 +118,14 @@ def read_targets(sap: Any, kind: str) -> dict[str, Any]:
 
 @action("design_operations", "Design operations from the designer, one per call: reset a kind's design overwrites; "
         "design members with a named section (or the last analysis section); stop auto-selection for members; "
-        "steel / composite drift and period targets. Answers with what reads back.", "Design", "edit", DesignOpP,
+        "steel / composite drift and period targets; delete a kind's design results; concrete shell design requests "
+        "(rename, combinations, groups)[[EF:; rename / delete design strips]]. Answers with what reads back.", "Design", "edit", DesignOpP,
         options={"kind": KIND_OPTIONS})
 def design_operations(p: DesignOpP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     obj = _design(sap, p.kind)
+    if p.operation in REQUEST_OPS or p.operation in STRIP_OPS:
+        return _named_design_item(p, sap, obj)
     meth = OP_METHOD[p.operation]
     if p.operation == "reset_overwrites" and p.software == "SAP2000":
         # SAP2000 27.1 answers ResetOverwrites with a blocking message box ("Reset design defaults ...? Any current
@@ -148,7 +176,7 @@ def design_operations(p: DesignOpP) -> dict[str, Any]:
         snap = _take_snapshot(p.software, sap, "before_design_operation") if p.snapshot else None
         f = getattr(obj, meth)
         label = f"{COLL[p.kind]}.{meth}"
-        if p.operation == "reset_overwrites":
+        if p.operation in ("reset_overwrites", "delete_results"):
             api_call(label, f)
         elif p.operation == "set_design_section":
             for n, it in targets:
@@ -185,4 +213,54 @@ def design_operations(p: DesignOpP) -> dict[str, Any]:
             out["design_sections"] = back
             if p.section and any(v != p.section for v in back.values()):
                 out["not_kept_as_given"] = {k: v for k, v in back.items() if v != p.section}
+    return out
+
+
+def _named_design_item(p: DesignOpP, sap: Any, obj: Any) -> dict[str, Any]:
+    """Concrete shell design requests (DesignConcreteShell.DesignRequest) and design strips
+    (DesignConcreteSlab.DesignStrip): rename, set the lists, delete; read back by name lists."""
+    from design import shell_requests
+    if p.operation in REQUEST_OPS:
+        sub, name, meth = obj.DesignRequest, p.request, REQUEST_OPS[p.operation]
+        names = [r["name"] for r in shell_requests(sap)]
+        label = f"DesignConcreteShell.DesignRequest.{meth}"
+    else:
+        sub = getattr(obj, "DesignStrip", None)
+        if sub is None:
+            raise CSIValidationError(f"{p.software} has no design strips (DesignConcreteSlab.DesignStrip).")
+        name, meth = p.strip, STRIP_OPS[p.operation]
+        g = _try(sap, "DesignConcreteSlab.DesignStrip.GetNameList")
+        names = [str(x) for x in as_list(g[1])] if g else []
+        label = f"DesignConcreteSlab.DesignStrip.{meth}"
+    if name not in names:
+        raise CSIValidationError(f"'{name}' is not defined.", hint=f"Defined: {names[:40]}")
+    if p.new_name and p.new_name in names:
+        raise CSIValidationError(f"'{p.new_name}' already exists.")
+    if p.operation == "request_combinations":
+        bad = sorted(set(p.items or []) - set(bridge.try_name_list(sap, ["RespCombo"])[0] or []))
+    elif p.operation == "request_auto_combination":
+        bad = sorted(set(p.items or []) - set(bridge.name_list(sap, "LoadCases")))
+    elif p.operation == "request_groups":
+        bad = sorted(set(p.items or []) - set(bridge.name_list(sap, "GroupDef")))
+    else:
+        bad = []
+    if bad:
+        raise CSIValidationError(f"Not defined: {bad[:20]}.")
+    plan = {"kind": p.kind, "operation": p.operation, "name": name, "new_name": p.new_name, "items": p.items}
+    if p.dry_run:
+        return _dry(plan, model_locked=bridge.is_locked(sap))
+    snap = _take_snapshot(p.software, sap, "before_design_operation") if p.snapshot else None
+    f = getattr(sub, meth)
+    if p.operation in ("rename_request", "rename_strip"):
+        api_call(label, f, name, p.new_name)
+    elif p.operation == "delete_strip":
+        api_call(label, f, name)
+    else:
+        api_call(label, f, name, list(p.items or []))
+    out: dict[str, Any] = {**plan, **({"snapshot": snap} if snap else {})}
+    if p.operation in REQUEST_OPS:
+        out["design_requests"] = shell_requests(sap)
+    else:
+        g = _try(sap, "DesignConcreteSlab.DesignStrip.GetNameList")
+        out["strips"] = [str(x) for x in as_list(g[1])] if g else None
     return out

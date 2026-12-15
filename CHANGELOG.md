@@ -108,6 +108,47 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
   - new_model: SAP2000 templates frame_2d (portal / braced), frame_3d (open / perimeter / beam-slab / flat plate),
     beam, wall, solid_block; ETABS / SAFE steel_deck.
 - MAT_TYPES: 9 = Soil. Stale units arguments removed from live_86 / live_88 / live_811.
+- Coverage plan phase 2 (gaps G09, G12 - G17; tests/live_cov2.py, ETABS 24, SAP2000 27.1, SAFE 24, all checks pass):
+  - assign_object_extras (new): advanced local axes (SAP2000 points / frames / areas / solids, links in all three;
+    frames and areas take only the plane reference), group add / remove (points, frames, areas, links, tendons;
+    SAP2000 cables / solids), material temperature, special points, mass by volume / by weight, merge numbers,
+    joint-pattern values by pressure and their deletion, curved / straight frames, fireproofing and P-delta force
+    removal, frequency-dependent link properties. Measured: ETABS 24 / SAFE 24 store SetMassByWeight x 1000 in
+    kN-m units, so the mass (weight / g) is set with SetMass there; SAP2000 27.1's FrameObj.GetCurved cannot be
+    called (the type library lacks its Name argument), so curves read back from 'Frame Curve Data'.
+  - define_named_set (new): SAP2000 named frame / area modifier and frame release sets, rebar sizes; ETABS / SAFE
+    point spring properties made of links. Named cable modifier sets are left out: SAP2000 27.1 accepts them, then
+    deletes them on save behind a blocking message box.
+  - query_database_table: read_mode csv (GetTableForDisplayCSVString), named_sets (load patterns in all three;
+    SAP2000 section cuts, generalized displacements, pushover / joint response spectra / virtual work / plot function
+    sets) and output_options (base reaction point, mode / buckling mode ranges, step options, combinations; SAP2000
+    steady state and PSD) for one read, the program's own put back afterwards. Measured: SAP2000 answers an empty
+    table's CSV string with the Program Control table (now read as empty); ETABS 24 keeps a mode range but its
+    'Modal Participating Mass Ratios' table ignores it.
+  - edit_database_table: transfer csv (Get / SetTableForEditingCSVString); rows are written with CR LF (SAP2000
+    imports LF-only rows with errors).
+  - design_operations: delete_results for each design kind that has it (SAFE slab design has none), concrete shell
+    design requests (rename, combinations, auto combinations, groups), ETABS / SAFE design strips (rename, delete).
+  - add_or_delete_story: edit (ETABS / SAFE) - elevation or height, master / similar-to, splice, GUID.
+  - Load cases: define_advanced_load_case linear / nonlinear static multistep (SAP2000); set_load_case_options
+    mass_source (nonlinear static and staged in all three, SAP2000 nonlinear direct history), staged_results_saved,
+    SAP2000 proportional damping of linear modal history, PSD interpolated damping and design action;
+    define_staged_construction in SAFE; set_link_property_options acceptance criteria (ETABS / SAFE). Measured:
+    SAP2000 reads staged and multistep cases as nonlinear static with sub type 2 / 3; ETABS 24's
+    StaticNonlinear.GetMassSource fails (the setter works; left unconfirmed); ETABS / SAFE 24 apply
+    SetAcceptanceCriteria, then fail handing the Active array back (the read-back confirms).
+  - define_section_cut: extra_quads (AddQuad) and advanced_axes (SetLocalAxesAdvancedAnalysis);
+    define_generalized_displacement set_type (deleted and defined again with the same factors: SetTypeOAPI
+    rescales them x 1000 in ETABS / SAFE and SetPoint then adds a second entry).
+  - define_frame_section: precast_i (all three), SAP2000 precast_u / precast_box / precast_super_t / hybrid_u with
+    the programs' form dimensions. Measured: SAP2000 27.1 refuses SetPrecastI_1 for every input tried; SetPrecastI
+    is used. define_nonlinear_link_property, define_link_property and assign_links work in SAFE too.
+  - Left for later: ShowTablesInExcel, the XML table strings, LoadCases.SetScheduleName and
+    ExternalResults.SetNumberSteps (phase 3). Exit check of the remaining 'edit table (likely)' items in these gaps:
+    PropArea.SetDeck* go through SetDeck_1 (define_deck_section); SAP2000 SDShape setters -> 'Section Designer
+    Properties 01 - 35' (importable); SetScheduleName -> 'Schedule 1 - General' / '2 - Task Data' / '3 -
+    Parameters'; ExternalResults.SetNumberSteps has no editable table (left out).
+  - Tool descriptions grew with these fields: the help budget is now 22 500 characters per program (was 21 000).
 
 ## 0.35.0 - 2026-12-08
 

@@ -31,6 +31,12 @@ class SectionCutP(Params):
     quad: list[list[float]] | None = Field(default=None, min_length=4, max_length=4, description=(
         "the four corners [[x, y, z], ...] of the cutting plane (a quadrilateral); the forces of the group's "
         "objects crossing it are summed"))
+    extra_quads: list[list[list[float]]] | None = Field(default=None, max_length=50, description=(
+        "more cutting quadrilaterals for the same cut (with quad), each four [x, y, z] corners - e.g. the walls of "
+        "a core (SectCut.AddQuad)"))
+    advanced_axes: dict[str, Any] | None = Field(default=None, description=(
+        "analysis cut advanced local axes: {axis_reference: {direction: ['+Z', '+X']} or {vector: [x, y, z]}, "
+        "plane_reference: {...}, plane: 12 | 13 | 21 | 23 | 31 | 32, coordinate_system: 'Global'}"))
     cut_type: Literal["analysis", "wall", "spandrel", "slab"] = Field(default="analysis", description=(
         "analysis (default) | wall / spandrel / slab: a design cut (forces in design convention)"))
     result_point: list[float] | None = Field(default=None, min_length=3, max_length=3, description=(
@@ -52,6 +58,13 @@ class SectionCutP(Params):
             raise ValueError("define needs group (the objects whose forces the cut sums)")
         if self.quad and any(len(c) != 3 for c in self.quad):
             raise ValueError("quad: four [x, y, z] corners")
+        if self.extra_quads:
+            if not self.quad:
+                raise ValueError("extra_quads go with quad")
+            if any(len(q) != 4 or any(len(c) != 3 for c in q) for q in self.extra_quads):
+                raise ValueError("extra_quads: each four [x, y, z] corners")
+        if self.advanced_axes is not None and self.cut_type != "analysis":
+            raise ValueError("advanced_axes applies to analysis cuts")
         if self.operation == "delete" and any(v is not None for v in (self.group, self.quad, self.result_point,
                                                                        self.side, self.local_axes,
                                                                        self.design_angle)):
@@ -74,6 +87,13 @@ def read_cut(sap: Any, name: str) -> dict[str, Any] | None:
         q = _try(sap, "SectCut.GetQuad", name, 1)
         if q:
             out["quad"] = [[_r(x), _r(y), _r(z)] for x, y, z in zip(as_list(q[0]), as_list(q[1]), as_list(q[2]))]
+        if int(info[2]) > 1:
+            out["extra_quads"] = []
+            for i in range(2, int(info[2]) + 1):
+                q = _try(sap, "SectCut.GetQuad", name, i)
+                if q:
+                    out["extra_quads"].append([[_r(x), _r(y), _r(z)] for x, y, z in zip(
+                        as_list(q[0]), as_list(q[1]), as_list(q[2]))])
     loc = _try(sap, "SectCut.GetResultLocation", name)
     if loc:
         out["result_point"] = "default" if loc[0] else [_r(loc[1]), _r(loc[2]), _r(loc[3])]
@@ -127,6 +147,8 @@ def define_section_cut(p: SectionCutP) -> dict[str, Any]:
         if p.quad:
             xs, ys, zs = ([c[i] for c in p.quad] for i in range(3))
             api_call("SectCut.SetByQuad", sc.SetByQuad, p.name, p.group, CUT_TYPES[p.cut_type], xs, ys, zs)
+            for q in p.extra_quads or []:
+                api_call("SectCut.AddQuad", sc.AddQuad, p.name, *([c[i] for c in q] for i in range(3)))
         else:
             api_call("SectCut.SetByGroup", sc.SetByGroup, p.name, p.group, CUT_TYPES[p.cut_type])
         if p.result_point:
@@ -135,6 +157,14 @@ def define_section_cut(p: SectionCutP) -> dict[str, Any]:
             api_call("SectCut.SetResultsSide", sc.SetResultsSide, p.name, SIDES[p.side])
         if p.local_axes:
             api_call("SectCut.SetLocalAxesAnalysis", sc.SetLocalAxesAnalysis, p.name, *p.local_axes)
+        if p.advanced_axes is not None:
+            from objects_p2 import AxesRef, _ref
+            a = p.advanced_axes
+            ao, ad, av = _ref(AxesRef(**a["axis_reference"]))
+            po, pd, pv = _ref(AxesRef(**a["plane_reference"]))
+            cs = a.get("coordinate_system", "Global")
+            api_call("SectCut.SetLocalAxesAdvancedAnalysis", sc.SetLocalAxesAdvancedAnalysis, p.name, True, ao, cs,
+                     ad, ["", ""], av, int(a.get("plane", 12)), po, cs, pd, ["", ""], pv)
         if p.design_angle is not None:
             api_call("SectCut.SetLocalAxesAngleDesign", sc.SetLocalAxesAngleDesign, p.name, p.design_angle)
         _refresh_view(sap)

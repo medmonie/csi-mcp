@@ -67,7 +67,7 @@ class StagedP(_EditNoUnitsP):
         "duration and operations (add / remove structure by group with age, load patterns on new or all objects of a "
         "group, section / modifier / release changes), geometric nonlinearity, initial case, and time-dependent material "
         "behaviour (creep / shrinkage). Answers with the stages read back.", "Definitions", "edit", StagedP,
-        programs="ES")
+        programs="ESF")
 def define_staged_construction(p: StagedP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     cases = bridge.try_name_list(sap, ["LoadCases"])[0] or []

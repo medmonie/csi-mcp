@@ -42,7 +42,7 @@ def test_catalogue_and_help():
         assert f"- {name}" in text
     # the description names every action with one line; parameters are in help (audit 30 Nov M4, done 5 Dec)
     assert "allow_unlock?" not in text and "(software" not in text and "DESIGN: Claude never chooses" in text
-    assert "params.topic" in text and len(text) < 23_000
+    assert "params.topic" in text and len(text) < 24_500
     for line in text.split("READ ACTIONS")[1].splitlines():
         assert len(line) < 200, line
     h = call("help", {"topic": "assign_point_or_frame_load"})
@@ -3144,13 +3144,16 @@ def test_821_shape_setters_follow_the_type_libraries():
     letter = {"E": "ETABS", "S": "SAP2000", "F": "SAFE"}
     p = d.FrameSectionP(software="SAP2000", name="X", shape="double_angle", material="S", depth=1, width=1,
                         flange_thickness=0.1, web_thickness=0.1, distance=0.01)
+    dims = {"b": [1.0] * 4, "d": [1.0] * 6, "t": [0.1] * 8, "c": [0.1], "tf": 0.1, "tfb": 0.1, "tw": 0.1,
+            "twr": 0.1, "chamfer": 0.0}
     for shape, build in d.EXTRA_SHAPES.items():
-        meth, args = build(p.model_copy(update={"shape": shape, "base_section": "B", "lip_angle": 90,
-                                                "web_thickness_tip": 0.1, "lip_depth": 0.1,
-                                                "bottom_width": 0.5,
-                                                "cover_top": d.CoverPlate(thickness=0.01, width=0.2),
-                                                "cover_bottom": d.CoverPlate(thickness=0.01, width=0.2)}))
         for L in d.SHAPE_PROGRAMS.get(shape, "ESF"):
+            meth, args = build(p.model_copy(update={"shape": shape, "base_section": "B", "lip_angle": 90,
+                                                    "web_thickness_tip": 0.1, "lip_depth": 0.1,
+                                                    "bottom_width": 0.5, "dimensions": dims,
+                                                    "software": letter[L],
+                                                    "cover_top": d.CoverPlate(thickness=0.01, width=0.2),
+                                                    "cover_bottom": d.CoverPlate(thickness=0.01, width=0.2)}))
             m = libs[letter[L]]["cPropFrame"]["methods"]
             m = m if isinstance(m, dict) else {x["name"]: x for x in m}
             assert meth in m, (shape, L, meth)
@@ -3223,7 +3226,8 @@ def test_822_case_options_follow_the_type_libraries():
     iface = {"ResponseSpectrum": "cCaseResponseSpectrum", "ModalEigen": "cCaseModalEigen",
              "StaticNonlinear": "cCaseStaticNonlinear", "StaticNonlinearStaged": "cCaseStaticNonlinearStaged",
              "DirHistNonlinear": "cCaseDirectHistoryNonlinear", "ModHistNonlinear": "cCaseModalHistoryNonlinear",
-             "ModHistLinear": "cCaseModalHistoryLinear", "Moving": "cCaseMovingLoad"}
+             "ModHistLinear": "cCaseModalHistoryLinear", "Moving": "cCaseMovingLoad",
+             "PSD": "cCasePowerSpectralDensity"}
     def has(i, m):
         meths = [libs[k].get(iface[i], {}).get("methods", {}) for k in libs]
         return any(m in (x if isinstance(x, dict) else {y["name"] for y in x}) for x in meths)

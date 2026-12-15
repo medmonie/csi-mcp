@@ -32,8 +32,9 @@ class GDPoint(Params):
 
 class GDispP(_EditP):
     name: str = Field(min_length=1, max_length=80)
-    operation: Literal["define", "delete"] = Field(default="define", description=(
-        "define (create or replace the definition) | delete"))
+    operation: Literal["define", "delete", "set_type"] = Field(default="define", description=(
+        "define (create or replace the definition) | delete | set_type (change an existing one's gd_type, keeping its "
+        "points)"))
     gd_type: Literal["translational", "rotational"] = Field(default="translational", description=(
         "translational (result a length) | rotational (result an angle)"))
     points: list[GDPoint] = Field(default_factory=list, max_length=500, description=(
@@ -64,6 +65,25 @@ def define_generalized_displacement(p: GDispP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     existing = bridge.name_list(sap, "GDispl")
     exists = p.name in existing
+    if p.operation == "set_type":
+        if not exists:
+            raise CSIValidationError(f"No generalized displacement '{p.name}'.", hint=f"Defined: {existing[:30]}")
+        before = read_gdispl(sap, p.name)
+        plan0 = {"name": p.name, "operation": "set_type", "type": p.gd_type, "before": before}
+        if p.dry_run:
+            return _dry(plan0, model_locked=bridge.is_locked(sap))
+        snap, was_locked = _start_edit(p, sap, "before_generalized_displacement", "change generalized displacements")
+        # SetTypeOAPI rescales the factors in ETABS / SAFE (1 -> 1000) and SetPoint then adds a second entry
+        # (probe_cov2): delete and define again with the new type and the same factors
+        api_call("GDispl.Delete", sap.GDispl.Delete, p.name)
+        api_call("GDispl.Add", sap.GDispl.Add, p.name, GD_TYPE[p.gd_type])
+        for x in before["points"]:
+            api_call("GDispl.SetPoint", sap.GDispl.SetPoint, p.name, x["point"], list(x["factors"]))
+        back = read_gdispl(sap, p.name)
+        out = {**plan0, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
+        if back["type"] != p.gd_type or back["points"] != before["points"]:
+            out["not_kept_as_given"] = {"type": back["type"], "points_kept": back["points"] == before["points"]}
+        return out
     if p.operation == "delete" and not exists:
         raise CSIValidationError(f"No generalized displacement '{p.name}'.", hint=f"Defined: {existing[:30]}")
     if p.operation == "define":

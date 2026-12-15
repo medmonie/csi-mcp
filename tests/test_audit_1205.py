@@ -270,7 +270,7 @@ def test_help_describes_the_fields_of_object_parameters(monkeypatch):
             monkeypatch.setenv("CSI_MCP_PROGRAM", prog)
             if catalog.available(ACTIONS[a]):
                 json.dumps(catalog.help_data(a))
-    for prog, limit in (("ETABS", 21_000), ("SAP2000", 21_000), ("SAFE", 21_000)):
+    for prog, limit in (("ETABS", 22_500), ("SAP2000", 22_500), ("SAFE", 22_500)):
         monkeypatch.setenv("CSI_MCP_PROGRAM", prog)
         assert len(catalog.tool_description("all")) < limit, prog
 

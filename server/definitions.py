@@ -207,13 +207,14 @@ def _read_strength(sap: Any, name: str, kind: str) -> dict[str, Any]:
 FRAME_SHAPES = ("rectangle", "circle", "i_section", "pipe", "tube", "angle", "channel", "tee", "general", "from_file",
                 "cold_c", "double_angle", "double_channel", "trapezoidal", "cover_plated_i", "cold_hat", "cold_z",
                 "cold_box", "cold_i", "cold_l", "cold_pipe", "cold_t", "hybrid_i", "concrete_box", "concrete_cross",
-                "concrete_l", "concrete_pipe", "concrete_tee", "plate", "rod", "steel_angle", "steel_tee")
+                "concrete_l", "concrete_pipe", "concrete_tee", "plate", "rod", "steel_angle", "steel_tee",
+                "precast_i", "precast_u", "precast_box", "precast_super_t", "hybrid_u")
 # 8.21 (Dec 2026): the further PropFrame shape setters of the three type libraries. Letters = programs that have the
 # setter (SAP2000 27.1, ETABS 23.2 / 23.3.2, SAFE 23.3 libraries); a shape missing from a program is refused there.
 SHAPE_PROGRAMS = {"cold_c": "ES", "cold_box": "S", "cold_i": "S", "cold_l": "S", "cold_pipe": "S", "cold_t": "S",
                   "hybrid_i": "S", "concrete_box": "EF", "concrete_cross": "EF", "concrete_l": "EF",
                   "concrete_pipe": "EF", "concrete_tee": "EF", "plate": "EF", "rod": "EF", "steel_angle": "EF",
-                  "steel_tee": "EF"}
+                  "steel_tee": "EF", "precast_u": "S", "precast_box": "S", "precast_super_t": "S", "hybrid_u": "S"}
 SHAPE_NEEDS = {"rectangle": ("depth", "width"), "circle": ("depth",),
                "i_section": ("depth", "width", "flange_thickness", "web_thickness"),
                "pipe": ("depth", "web_thickness"), "tube": ("depth", "width", "flange_thickness", "web_thickness"),
@@ -239,7 +240,9 @@ SHAPE_NEEDS = {"rectangle": ("depth", "width"), "circle": ("depth",),
                "concrete_tee": ("depth", "width", "flange_thickness", "web_thickness", "web_thickness_tip"),
                "plate": ("depth", "width"), "rod": ("depth",),
                "steel_angle": ("depth", "width", "flange_thickness", "web_thickness"),
-               "steel_tee": ("depth", "width", "flange_thickness", "web_thickness")}
+               "steel_tee": ("depth", "width", "flange_thickness", "web_thickness"),
+               "precast_i": ("dimensions",), "precast_u": ("dimensions",), "precast_box": ("dimensions",),
+               "precast_super_t": ("dimensions",), "hybrid_u": ("dimensions",)}
 GENERAL_KEYS = ("area", "as2", "as3", "torsion", "i22", "i33", "s22", "s33", "z22", "z33", "r22", "r33")
 
 
@@ -257,7 +260,14 @@ class FrameSectionP(_DefP):
         "`base_section` with cover_top / cover_bottom plates) | cold_hat | cold_z[[ES: | cold_c]][[S: | cold_box | "
         "cold_i | cold_l | cold_pipe | cold_t | hybrid_i (flange materials of their own)]][[EF: | concrete_box | "
         "concrete_cross | concrete_l | concrete_pipe | concrete_tee | plate | rod | steel_angle | steel_tee (with "
-        "corner_radius = fillet)]]. Cold-formed shapes: web_thickness = wall thickness"))
+        "corner_radius = fillet)]] | precast_i[[S: | precast_u | precast_box | precast_super_t | hybrid_u]] (with "
+        "dimensions as the program's girder form). Cold-formed shapes: web_thickness = wall thickness"))
+    dimensions: dict[str, Any] | None = Field(default=None, description=(
+        "precast / hybrid girders, the program's form dimensions in length units: precast_i {b: [B1..B4], d: [D1..D6]}"
+        "[[S: | precast_u {b: [B1..B6], d: [D1..D7]} | precast_box {b, d, tf, tfb, tw, twr, "
+        "chamfer} | precast_super_t {b: [..], d: [..], t: [..], c: [..], corner_type, max_br_bl, closed_flange} | "
+        "hybrid_u {t: [D1, B1, B2, B3, B4, tw, tf, tfb]} (material = web; top_flange_material / "
+        "bottom_flange_material)]]"))
     material: str = Field(description="an existing material")
     depth: float | None = Field(default=None, gt=0, description="t3: overall depth (circle / pipe: outside diameter)")
     width: float | None = Field(default=None, gt=0, description="t2: width / flange width (top flange for I)")
@@ -418,7 +428,26 @@ EXTRA_SHAPES: dict[str, Callable[[FrameSectionP], tuple[str, tuple[Any, ...]]]] 
                                                 p.corner_radius, p.mirror_about_2, p.mirror_about_3)),
     "steel_tee": lambda p: ("SetSteelTee", (p.material, p.depth, p.width, p.flange_thickness, p.web_thickness,
                                             p.corner_radius, p.mirror_about_3)),
+    # coverage plan phase 2 (G17): precast girders and the hybrid U (arrays as the program's forms, B1.., D1..)
+    # SAP2000 27.1 refuses SetPrecastI_1 for every input tried (probe_cov2); SetPrecastI works in all three
+    "precast_i": lambda p: ("SetPrecastI", (p.material, _dims(p, "b"), _dims(p, "d"))),
+    "precast_u": lambda p: ("SetPrecastU", (p.material, _dims(p, "b"), _dims(p, "d"))),
+    "precast_box": lambda p: ("SetPrecastBox", (p.material, *(_dims(p, k)[0] for k in (
+        "b", "d", "tf", "tfb", "tw", "twr", "chamfer")))),
+    "precast_super_t": lambda p: ("SetPrecastSuperT", (p.material, _dims(p, "b"), _dims(p, "d"), _dims(p, "t"),
+                                                       _dims(p, "c"), int(p.dimensions.get("corner_type", 1)),
+                                                       bool(p.dimensions.get("max_br_bl", False)),
+                                                       bool(p.dimensions.get("closed_flange", False)))),
+    "hybrid_u": lambda p: ("SetHybridUSection", (p.material, p.top_flange_material or p.material,
+                                                 p.bottom_flange_material or p.material, _dims(p, "t"))),
 }
+
+
+def _dims(p: FrameSectionP, key: str) -> list[float]:
+    v = (p.dimensions or {}).get(key)
+    if v is None:
+        raise CSIValidationError(f"{p.shape} dimensions need '{key}'.")
+    return [float(x) for x in (v if isinstance(v, list) else [v])]
 
 
 # --------------------------------------------------------------------------- area sections

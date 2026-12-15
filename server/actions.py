@@ -40,6 +40,7 @@ from csi_bridge import (
     same_file,
     user_path,
 )
+import tables_p2  # noqa: E402 - coverage plan phase 2 table read options
 import programs
 import safety
 from table_tools import (
@@ -253,6 +254,19 @@ class QueryP(Params):
         "write the filtered rows to a file in the output folder: auto (default) = CSV when the rows are cut to "
         "max_rows, csv / xlsx / json = always, none = never (several tables in one workbook: "
         "export_tables_to_excel)"))
+    read_mode: Literal["array", "csv"] = Field(default="array", description=(
+        "array (default) | csv: the table comes as one CSV string (GetTableForDisplayCSVString), faster on big "
+        "tables"))
+    named_sets: dict[str, list[str]] | None = Field(default=None, description=(
+        "selected for display during this read, then put back: load_patterns[[S: | section_cuts | "
+        "generalized_displacements | pushover_sets | joint_response_spectra_sets | virtual_work_sets | "
+        "plot_function_sets]] -> names"))
+    output_options: dict[str, Any] | None = Field(default=None, description=(
+        "table output options for this read, then put back: base_reaction_point [x, y, z][[EF: (null = program's)]], "
+        "modes / buckling_modes [first, last] (null = all), multistep_static / nonlinear_static / modal_history / "
+        "direct_history: envelopes | step_by_step | last_step, combinations: envelopes | multiple_values | "
+        "correspondence[[S:, steady_state: envelopes | at_frequencies, steady_state_phase: in_and_out_of_phase | "
+        "magnitude | all, psd: rms | sqrt_psd]]"))
 
 
 class SummaryP(Params):
@@ -954,6 +968,16 @@ def list_available_tables(p: TablesP) -> dict[str, Any]:
                                    2: "importable when unlocked", 3: "importable locked or unlocked"}}
 
 
+@contextlib.contextmanager
+def _csv_reader(sap: Any):
+    """bridge.read_table through GetTableForDisplayCSVString for one read (query_database_table read_mode csv)."""
+    bridge.read_table = lambda s, sw, k: tables_p2.read_table_csv(s, k)  # type: ignore[method-assign]
+    try:
+        yield
+    finally:
+        del bridge.read_table  # back to the class method
+
+
 @action("query_database_table", "Any database table (GetTableForDisplayArray) with case / combination selection, "
         "column filters, sorting and a row limit. Always returns the total and filtered row counts and the min / max "
         "(with location) of every numeric column.", "Results", "read", QueryP)
@@ -966,8 +990,14 @@ def query_database_table(p: QueryP) -> dict[str, Any]:
                          hint=f"Closest keys: {suggest_keys(p.table_key, keys)}. Result tables appear after the "
                          "analysis; list_available_tables searches the keys.")
     cases, combos = _selection(sap, p.load_cases_or_combos)
-    with bridge.units_scope(sap, p.units):
-        fields, rows, version, warnings = _read_selected(p.software, sap, key, cases, combos)
+    with bridge.units_scope(sap, p.units), tables_p2.display_options(sap, p.software, p.named_sets,
+                                                                       p.output_options) as opt_warn:
+        if p.read_mode == "csv":
+            with _csv_reader(sap):
+                fields, rows, version, warnings = _read_selected(p.software, sap, key, cases, combos)
+        else:
+            fields, rows, version, warnings = _read_selected(p.software, sap, key, cases, combos)
+    warnings = warnings + opt_warn
     df = rows_to_dataframe(fields, rows)
     total = len(df)
     df = filter_by_cases(df, p.load_cases_or_combos)
@@ -1052,6 +1082,7 @@ import checks  # noqa: E402,F401 - registers check_model / fix_model (0.36.0)
 import cases_edit  # noqa: E402,F401 - registers modify_load_case (0.36.0)
 import nonuniform  # noqa: E402,F401 - registers assign_nonuniform_area_load (0.36.0)
 import housekeeping  # noqa: E402,F401 - coverage plan phase 1 (0.36.0)
+import objects_p2  # noqa: E402,F401 - coverage plan phase 2: assign_object_extras (0.36.0)
 import rebar  # noqa: E402,F401 - registers set_frame_rebar
 import sections  # noqa: E402,F401 - registers non-prismatic and Section Designer sections
 import excel_export  # noqa: E402,F401 - registers export_tables_to_excel

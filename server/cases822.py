@@ -141,6 +141,37 @@ class Directional(Params):
     centrifugal: float = Field(ge=0, description="centrifugal factor")
 
 
+class StagedSaved(Params):
+    option: Literal["end_of_final_stage", "end_of_each_stage", "start_and_end_of_each_stage",
+                    "two_or_more_times"] = Field(description="results saved for the staged case")
+    min_steps: int = Field(default=1, ge=1, description="two_or_more_times: minimum steps for instantaneous load")
+    min_steps_time_dependent: int = Field(default=1, ge=1, description="two_or_more_times: minimum steps for "
+                                                                       "time-dependent items")
+
+
+class PropDamping(Params):
+    by: Literal["coefficients", "period", "frequency"] = Field(description=(
+        "coefficients (mass a, stiffness b) | period / frequency (two points with damping ratios)"))
+    mass_coefficient: float = Field(default=0.0, ge=0, description="coefficients: a")
+    stiffness_coefficient: float = Field(default=0.0, ge=0, description="coefficients: b")
+    point_1: list[float] | None = Field(default=None, min_length=2, max_length=2, description=(
+        "period / frequency: [period or frequency, damping ratio]"))
+    point_2: list[float] | None = Field(default=None, min_length=2, max_length=2, description="the second point")
+
+
+class PSDDamping(Params):
+    frequency_units: Literal["hz", "rpm"] = Field(default="hz", description="hz | rpm")
+    points: list[list[float]] = Field(min_length=1, max_length=200, description=(
+        "[[frequency, mass coefficient, stiffness coefficient], ...] hysteretic damping by frequency"))
+
+
+STAGED_SAVED = {"end_of_final_stage": 0, "end_of_each_stage": 1, "start_and_end_of_each_stage": 2,
+                "two_or_more_times": 3}
+PROP_DAMP = {"coefficients": 1, "period": 2, "frequency": 3}
+DESIGN_ACTION = {"program_determined": 0, "non_composite": 1, "short_term_composite": 2, "long_term_composite": 3,
+                 "staged": 4, "construction": 5, "other": 6}
+
+
 class CaseOptionsP(Params):
     software: Software = SOFTWARE
     name: str = Field(description="an existing load case")
@@ -179,6 +210,17 @@ class CaseOptionsP(Params):
         "[[S:linear modal history: transient | periodic]]"))
     directional_factors: Directional | None = Field(default=None, description=(
         "[[S:moving load: vertical, braking, centrifugal factors]]"))
+    mass_source: str | None = Field(default=None, description=(
+        "nonlinear static / staged construction[[S: / nonlinear direct history]]: the mass source ('' = from the "
+        "previous case or the default)"))
+    staged_results_saved: StagedSaved | None = Field(default=None, description=(
+        "staged construction: which results are saved"))
+    proportional_damping: PropDamping | None = Field(default=None, description=(
+        "[[S:linear modal history: mass and stiffness proportional damping]]"))
+    psd_damping: PSDDamping | None = Field(default=None, description=(
+        "[[S:power spectral density: hysteretic damping interpolated by frequency]]"))
+    design_action: Literal[tuple(DESIGN_ACTION)] | None = Field(default=None, description=(  # type: ignore[valid-type]
+        "[[S:any case: the design action of the case - " + " | ".join(DESIGN_ACTION) + "]]"))
 
     @model_validator(mode="after")
     def _check(self) -> "CaseOptionsP":
@@ -208,6 +250,9 @@ OPTION_CASES = {
     "target_force": ("NonlinearStatic", "StagedConstruction"),
     "direct_solution_control": ("NonlinearDynamic",), "fna_solution_control": ("NonlinearHistory",),
     "motion_type": ("LinearHistory",), "directional_factors": ("MovingLoad",),
+    "mass_source": ("NonlinearStatic", "StagedConstruction", "NonlinearDynamic"),
+    "staged_results_saved": ("StagedConstruction",), "proportional_damping": ("LinearHistory",),
+    "psd_damping": ("PowerSpectralDensity",), "design_action": tuple(LOAD_CASE_TYPES.values()),
 }
 NL_IFACE = {"NonlinearStatic": "StaticNonlinear", "StagedConstruction": "StaticNonlinearStaged"}
 HIST_IFACE = {"ResponseSpectrum": "ResponseSpectrum", "LinearHistory": "ModHistLinear"}
@@ -217,7 +262,10 @@ def case_type(sap: Any, name: str) -> tuple[str, int]:
     t = _try(sap, "LoadCases.GetTypeOAPI_1", name) or _try(sap, "LoadCases.GetTypeOAPI", name)
     if not t:
         raise CSIValidationError(f"Load case '{name}' not found.", hint="list_definitions lists the load cases.")
-    return LOAD_CASE_TYPES.get(int(t[0]), str(t[0])), int(t[1])
+    code, sub = int(t[0]), int(t[1])
+    if code == 2 and sub in (2, 3):     # SAP2000: nonlinear static sub types staged / multistep (probe_cov2)
+        code = {2: 16, 3: 17}[sub]
+    return LOAD_CASE_TYPES.get(code, str(code)), sub
 
 
 def read_case_options(sap: Any, name: str, kind: str, sub: int, software: str = "") -> dict[str, Any]:
@@ -281,8 +329,9 @@ def read_case_options(sap: Any, name: str, kind: str, sub: int, software: str = 
         if t:
             out["target_force"] = {"tolerance": _r(t[0]), "max_iterations": int(t[1]),
                                    "acceleration_factor": _r(t[2]), "continue_if_not_converged": bool(t[3])}
-        s = _try(sap, f"LoadCases.{iface}.GetResultsSaved", name)
-        if s:
+        # the staged case's GetResultsSaved has other outputs: read as staged_results_saved below
+        s = _try(sap, f"LoadCases.{iface}.GetResultsSaved", name) if kind == "NonlinearStatic" else None
+        if s and len(s) >= 4:
             out["results_saved"] = {"multiple_states": bool(s[0]), "min_states": int(s[1]),
                                     "max_states": int(s[2]), "positive_only": bool(s[3])}
     if kind == "NonlinearDynamic":
@@ -294,6 +343,29 @@ def read_case_options(sap: Any, name: str, kind: str, sub: int, software: str = 
         g = _try(sap, "LoadCases.ModHistNonlinear.GetSolControlParameters", name)
         if g:
             out["fna_solution_control"] = {k: _r(v) for k, v in zip(FNASolution.model_fields, g)}
+    ms_iface = {"NonlinearStatic": "StaticNonlinear", "StagedConstruction": "StaticNonlinearStaged",
+                "NonlinearDynamic": "DirHistNonlinear"}.get(kind)
+    if ms_iface:
+        g = _try(sap, f"LoadCases.{ms_iface}.GetMassSource", name)
+        if g:
+            out["mass_source"] = str(g[0])
+    if kind == "StagedConstruction":
+        g = _try(sap, "LoadCases.StaticNonlinearStaged.GetResultsSaved", name)
+        if g:
+            out["staged_results_saved"] = {"option": {v: k for k, v in STAGED_SAVED.items()}.get(int(g[0]), int(g[0])),
+                                           "min_steps": int(g[1]), "min_steps_time_dependent": int(g[2])}
+    if kind == "LinearHistory":
+        g = _try(sap, "LoadCases.ModHistLinear.GetDampProportional", name)
+        if g:
+            out["proportional_damping"] = [_r(x) for x in g[:7]]
+    if kind == "PowerSpectralDensity":
+        g = _try(sap, "LoadCases.PSD.GetDampInterpolated", name)
+        if g:
+            out["psd_damping"] = {"units_code": int(g[0]), "points": [[_r(a), _r(b), _r(c)] for a, b, c in zip(
+                as_list(g[2]), as_list(g[3]), as_list(g[4]))]}
+    g = _try(sap, "LoadCases.GetDesignAction", name)
+    if g:
+        out["design_action"] = {"option": int(g[0]), "code": int(g[1])}
     if kind == "MovingLoad":
         g = _try(sap, "LoadCases.Moving.GetDirectionalFactors", name)
         if g:
@@ -305,11 +377,13 @@ def read_case_options(sap: Any, name: str, kind: str, sub: int, software: str = 
         "defaults, from the designer: response spectrum eccentricity[[EF:, sign method]][[S:, diaphragm eccentricities, damping per "
         "mode or interpolated, modal-combination parameters]]; modal eigen solver parameters; nonlinear static / "
         "staged solution control, hinge unloading and target force[[S:; nonlinear direct / FNA history solution "
-        "control; modal history motion type; moving-load directional factors]]. Answers with the options read "
+        "control; modal history motion type and proportional damping; PSD damping; moving-load directional factors; "
+        "design action]]; mass source and staged results saved. Answers with the options read "
         "back.", "Definitions", "edit", CaseOptionsP,
         fields={"sign_method": "EF", "sign_user_mode": "EF", "diaphragm_eccentricities": "S", "damping_overrides": "S", "damping_interpolated": "S",
                 "modal_combination_parameters": "S", "direct_solution_control": "S", "fna_solution_control": "S",
-                "motion_type": "S", "directional_factors": "S"})
+                "motion_type": "S", "directional_factors": "S", "proportional_damping": "S", "psd_damping": "S",
+                "design_action": "S"})
 def set_load_case_options(p: CaseOptionsP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     with bridge.units_scope(sap, p.units):
@@ -421,6 +495,27 @@ def _apply(sap: Any, p: CaseOptionsP, kind: str, before: dict[str, Any] | None =
                  f.max_iterations, f.min_iterations, f.convergence_factor)
     if p.motion_type:
         api_call("LoadCases.ModHistLinear.SetMotionType", lc.ModHistLinear.SetMotionType, n, MOTION[p.motion_type])
+    if p.mass_source is not None:
+        iface = {"NonlinearStatic": "StaticNonlinear", "StagedConstruction": "StaticNonlinearStaged",
+                 "NonlinearDynamic": "DirHistNonlinear"}[kind]
+        api_call(f"LoadCases.{iface}.SetMassSource", getattr(lc, iface).SetMassSource, n, p.mass_source)
+    if p.staged_results_saved:
+        r = p.staged_results_saved
+        api_call("LoadCases.StaticNonlinearStaged.SetResultsSaved", lc.StaticNonlinearStaged.SetResultsSaved, n,
+                 STAGED_SAVED[r.option], r.min_steps, r.min_steps_time_dependent)
+    if p.proportional_damping:
+        d = p.proportional_damping
+        p1, p2 = d.point_1 or [0.0, 0.0], d.point_2 or [0.0, 0.0]
+        api_call("LoadCases.ModHistLinear.SetDampProportional", lc.ModHistLinear.SetDampProportional, n,
+                 PROP_DAMP[d.by], d.mass_coefficient, d.stiffness_coefficient, p1[0], p2[0], p1[1], p2[1])
+    if p.psd_damping:
+        d3 = p.psd_damping
+        api_call("LoadCases.PSD.SetDampInterpolated", lc.PSD.SetDampInterpolated, n,
+                 1 if d3.frequency_units == "hz" else 2, len(d3.points), [x[0] for x in d3.points],
+                 [x[1] for x in d3.points], [x[2] for x in d3.points])
+    if p.design_action:
+        code = DESIGN_ACTION[p.design_action]
+        api_call("LoadCases.SetDesignAction", lc.SetDesignAction, n, 0 if code == 0 else 1, code or 3)
     if p.directional_factors:
         d2 = p.directional_factors
         api_call("LoadCases.Moving.SetDirectionalFactors", lc.Moving.SetDirectionalFactors, n, d2.vertical,
@@ -459,6 +554,12 @@ def _compare(p: CaseOptionsP, after: dict[str, Any]) -> dict[str, Any]:
                 wrong[key] = bad
     if p.hinge_unloading and "hinge_unloading" in after and after["hinge_unloading"] not in (p.hinge_unloading, 0):
         wrong["hinge_unloading"] = after["hinge_unloading"]
+    # ETABS 24's StaticNonlinear.GetMassSource returns an error (the staged one reads back): left unconfirmed there
+    if p.mass_source is not None and "mass_source" in after and after["mass_source"] != p.mass_source:
+        wrong["mass_source"] = after["mass_source"]
+    if p.staged_results_saved and "staged_results_saved" in after and (
+            after["staged_results_saved"]["option"] != p.staged_results_saved.option):
+        wrong["staged_results_saved"] = after["staged_results_saved"]
     if p.motion_type and "motion_type" in after and after["motion_type"] != p.motion_type:
         wrong["motion_type"] = after["motion_type"]
     if p.eigen_parameters and "eigen_parameters" in after:

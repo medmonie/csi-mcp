@@ -79,8 +79,9 @@ def define_stories(p: StoriesP) -> dict[str, Any]:
 
 
 class StoryEditP(_EditP):
-    operation: Literal["add", "delete"] = Field(description=(
-        "add: insert stories above a story | delete: remove a story (as the Story Data form's Add / Delete Story)"))
+    operation: Literal["add", "delete", "edit"] = Field(description=(
+        "add: insert stories above a story | delete: remove a story (as the Story Data form's Add / Delete Story)"
+        " | edit: change one story's elevation, height, master / similar-to or splice"))
     story: str = Field(min_length=1, description="add: the story the new ones go above (Base allowed) | delete: the "
                                                  "story to delete (not Base)")
     height: float | None = Field(default=None, gt=0, description="add: height of each new story (length units)")
@@ -95,9 +96,25 @@ class StoryEditP(_EditP):
     keep_structure: bool = Field(default=False, description=(
         "delete: false (default) = the story's objects are deleted and the stories above move down | true = only "
         "the story line goes; objects stay and the story above becomes taller"))
+    elevation: float | None = Field(default=None, description="edit: the story's new elevation")
+    new_height: float | None = Field(default=None, gt=0, description="edit: the story's new height")
+    master: bool | None = Field(default=None, description="edit: the story is a master story")
+    similar_to: str | None = Field(default=None, description="edit: the master story it is similar to")
+    splice: bool | None = Field(default=None, description="edit: the story has a column splice above")
+    splice_height: float = Field(default=0.0, ge=0, description="edit: splice height above the story")
+    guid: str | None = Field(default=None, description="edit: the story's GUID ('' = a new one from the program)")
 
     @model_validator(mode="after")
     def _check(self) -> "StoryEditP":
+        if self.operation == "edit":
+            if all(v is None for v in (self.elevation, self.new_height, self.master, self.similar_to, self.splice,
+                                         self.guid)):
+                raise ValueError("edit needs elevation, new_height, master, similar_to, splice and / or guid")
+            if self.elevation is not None and self.new_height is not None:
+                raise ValueError("edit: elevation or new_height, not both")
+            if self.story.strip().lower() == "base":
+                raise ValueError("Base cannot be edited here (define_stories sets the base elevation)")
+            return self
         if self.operation == "add":
             if self.height is None:
                 raise ValueError("add needs height")
@@ -112,11 +129,14 @@ class StoryEditP(_EditP):
 
 @action("add_or_delete_story", "Add stories above a story (keep the heights or the elevations of the stories above, "
         "optionally copy a story's objects) or delete a story (with its objects, or only the story line), as the "
-        "Story Data form does. ETABS 24 and later (Story.AddStory / DeleteStory). Answers with the stories before "
-        "and after.", "Model", "edit", StoryEditP, programs="E")
+        "Story Data form does[[E:; ETABS 24 and later (Story.AddStory / DeleteStory)]], or edit one story (elevation, "
+        "height, master / similar-to, splice). Answers with the stories before and after.", "Model", "edit",
+        StoryEditP, programs="EF", options={"operation": {"add": "E", "delete": "E"}})
 def add_or_delete_story(p: StoryEditP) -> dict[str, Any]:
     from csi_bridge import has_v24_method
     sap = bridge.sap_model(p.software)
+    if p.operation == "edit":
+        return _edit_story(p, sap)
     method = "AddStory" if p.operation == "add" else "DeleteStory"
     if not has_v24_method(sap, p.software, sap.Story, method):
         raise CSIValidationError(f"Story.{method} came with ETABS 24; this ETABS does not have it.",
@@ -156,6 +176,55 @@ def add_or_delete_story(p: StoryEditP) -> dict[str, Any]:
         wrong.append({"still_there": p.story})
     out = {**plan, **extra, "stories_after": after, "model_was_unlocked": was_locked,
            **({"snapshot": snap} if snap else {})}
+    if wrong:
+        out["not_kept_as_given"] = wrong
+    return out
+
+
+def _edit_story(p: StoryEditP, sap: Any) -> dict[str, Any]:
+    """Story.SetElevation / SetHeight / SetMasterStory / SetSimilarTo / SetSplice (coverage plan phase 2, G14)."""
+    with bridge.units_scope(sap, p.units):
+        before = read_stories(sap)
+        have = {s["name"]: s for s in before["stories"]}
+        if p.story not in have:
+            raise CSIValidationError(f"Story '{p.story}' not found.", hint=f"Stories: {list(have)}")
+        if p.similar_to is not None and p.similar_to not in have and p.similar_to.lower() != "none":
+            raise CSIValidationError(f"Story '{p.similar_to}' not found.", hint=f"Stories: {list(have)}")
+        plan = {"operation": "edit", "story": p.story, "elevation": p.elevation, "new_height": p.new_height,
+                "master": p.master, "similar_to": p.similar_to, "splice": p.splice,
+                "splice_height": p.splice_height if p.splice else None, "stories_before": before,
+                "units": describe_units(p.units)}
+        if p.dry_run:
+            return _dry(plan, model_locked=bridge.is_locked(sap))
+        snap, was_locked = _start_edit(p, sap, "before_story_edit", "edit a story")
+        st = sap.Story
+        if p.master is not None:
+            api_call("Story.SetMasterStory", st.SetMasterStory, p.story, p.master)
+        if p.similar_to is not None:
+            api_call("Story.SetSimilarTo", st.SetSimilarTo, p.story, p.similar_to)
+        if p.elevation is not None:
+            api_call("Story.SetElevation", st.SetElevation, p.story, float(p.elevation))
+        if p.new_height is not None:
+            api_call("Story.SetHeight", st.SetHeight, p.story, float(p.new_height))
+        if p.splice is not None:
+            api_call("Story.SetSplice", st.SetSplice, p.story, p.splice, float(p.splice_height))
+        if p.guid is not None:
+            api_call("Story.SetGUID", st.SetGUID, p.story, p.guid)
+        after = read_stories(sap)
+        g = _try(sap, "Story.GetGUID", p.story)
+        guid_back = str(g[0]) if g else None
+    _refresh_view(sap)
+    got = next((s for s in after["stories"] if s["name"] == p.story), {})
+    out = {**plan, "stories_after": after, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
+    wrong = {}
+    if p.guid is not None:
+        out["guid_read_back"] = guid_back
+        if p.guid and guid_back != p.guid:
+            wrong["guid"] = guid_back
+    if p.elevation is not None and abs(float(got.get("elevation", 1e9)) - p.elevation) > 1e-6:
+        wrong["elevation"] = got.get("elevation")
+    if p.new_height is not None and abs(float(got.get("height", 1e9)) - p.new_height) > 1e-6:
+        wrong["height"] = got.get("height")
     if wrong:
         out["not_kept_as_given"] = wrong
     return out
@@ -1098,7 +1167,7 @@ def _etabs_u3_fix(sap: Any, sw: str, name: str, out: dict[str, Any]) -> None:
         "U1-R3 in the link's local axes, rigid directions, the rest free) or nonlinear gap / hook (stiffness and "
         "opening) or multi-linear elastic (force-deformation points) in chosen directions - nonlinear behaviour acts in "
         "nonlinear cases (define_load_case nonlinear_static). Answers with the property read back.", "Definitions",
-        "edit", LinkPropP, programs="ES")
+        "edit", LinkPropP, programs="ESF")
 def define_link_property(p: LinkPropP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     have = bridge.try_name_list(sap, ["PropLink"])[0] or []
@@ -1160,7 +1229,7 @@ class LinksP(_EditNoUnitsP):
 
 @action("create_links", "Add link objects with a link property: two-joint links between points, or one-joint "
         "(grounded) links at a point. Answers with the link names, points and property read back.", "Objects",
-        "edit", LinksP, programs="ES")
+        "edit", LinksP, programs="ESF")
 def create_links(p: LinksP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     props = bridge.try_name_list(sap, ["PropLink"])[0] or []

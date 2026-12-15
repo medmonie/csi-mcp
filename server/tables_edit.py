@@ -24,7 +24,7 @@ from actions import (
     ALLOW_UNLOCK, DRY_RUN, SNAPSHOT, SOFTWARE, UNITS, ActionFailed, Params, _dry, _lock, _refresh_view, _take_snapshot, action, bridge,
 )
 from csi_bridge import CSIValidationError, Software, UnitPreset, describe_units, user_path
-from db_edit import read_table, write_table
+from db_edit import read_table, read_table_csv, write_table, write_table_csv
 from safety import check_input_file
 
 Value = str | float | int | bool
@@ -109,6 +109,9 @@ class TableEditP(Params):
         "key_fields is empty)"))
     sheet: str | None = Field(default=None, description="rows_file XLSX: the sheet (default the first)")
     allow_empty: bool = Field(default=False, description="edit: allow an edit that leaves a non-empty table empty")
+    transfer: Literal["array", "csv"] = Field(default="array", description=(
+        "how the table goes to and from the program: array (default) | csv (one CSV string each way: "
+        "GetTableForEditingCSVString / SetTableForEditingCSVString)"))
     units: UnitPreset = UNITS
     allow_unlock: bool = ALLOW_UNLOCK
     dry_run: bool = DRY_RUN
@@ -287,9 +290,11 @@ def edit_database_table(p: TableEditP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     t = _resolve(sap, p.table_key)
     key, itype = t["key"], t["import_type"]
+    rd, wr = (read_table_csv, write_table_csv) if p.transfer == "csv" else (read_table, write_table)
     with bridge.units_scope(sap, p.units):
-        version, fields, rows = read_table(sap, key)
-    head = {"table_key": key, "import_type": itype, "units": describe_units(p.units), "fields": fields}
+        version, fields, rows = rd(sap, key)
+    head = {"table_key": key, "import_type": itype, "units": describe_units(p.units), "fields": fields,
+            **({"transfer": "csv"} if p.transfer == "csv" else {})}
     if p.mode == "read":
         sel = rows
         if p.where:
@@ -327,8 +332,8 @@ def edit_database_table(p: TableEditP) -> dict[str, Any]:
     snap = _take_snapshot(p.software, sap, "before_table_edit") if p.snapshot else None
     was_locked = _lock(sap, p.allow_unlock, "edit a database table") if itype == 2 else False
     with bridge.units_scope(sap, p.units):
-        res = write_table(sap, key, version, fields, pl["rows"])
-        _, _, after = read_table(sap, key)
+        res = wr(sap, key, version, fields, pl["rows"])
+        _, _, after = rd(sap, key)
     ver = _verify(after, pl["expect"], pl["retained"], fields)
     _refresh_view(sap)
     receipt = {**head, **diff, "applied": True, **res, "rows_in_table_now": len(after), "verification": ver,

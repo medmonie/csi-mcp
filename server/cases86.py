@@ -39,7 +39,9 @@ from modelling import _start_edit
 from objects import _EditP
 
 TYPE_CODE = {"buckling": 10, "linear_direct_history": 7, "nonlinear_direct_history": 8,
-             "nonlinear_modal_history": 6, "steady_state": 11, "power_spectral_density": 12, "hyperstatic": 14}
+             "nonlinear_modal_history": 6, "steady_state": 11, "power_spectral_density": 12, "hyperstatic": 14,
+             "linear_static_multistep": 13, "nonlinear_static_multistep": 17}
+MULTISTEP = {"linear_static_multistep": "StaticLinearMultistep", "nonlinear_static_multistep": "StaticNonlinearMultistep"}
 INTEGRATION = {"newmark": 1, "wilson": 2, "collocation": 3, "hilber_hughes_taylor": 4, "chung_hulbert": 5}
 INTEGRATION_TEXT = {"newmark": "Newmark", "wilson": "Wilson", "collocation": "Collocation",
                     "hilber_hughes_taylor": "Hilber-Hughes-Taylor", "chung_hulbert": "Chung and Hulbert"}
@@ -104,9 +106,11 @@ class Integration(Params):
 class AdvCaseP(_EditP):
     name: str = Field(min_length=1, max_length=80, description="the load case")
     type: Literal["buckling", "linear_direct_history", "nonlinear_direct_history", "nonlinear_modal_history",
-                  "steady_state", "power_spectral_density", "hyperstatic"] = Field(description=(
+                  "steady_state", "power_spectral_density", "hyperstatic", "linear_static_multistep",
+                  "nonlinear_static_multistep"] = Field(description=(
         "buckling | linear_direct_history | nonlinear_direct_history | nonlinear_modal_history (FNA) | steady_state | "
-        "power_spectral_density | hyperstatic"))
+        "power_spectral_density | hyperstatic[[S: | linear_static_multistep | nonlinear_static_multistep (multistep "
+        "load patterns, e.g. vehicle or wave steps)]]"))
     loads: list[CaseLoad] = Field(default=[], max_length=200, description=(
         "the loads (not for hyperstatic): load patterns or accelerations with factors (and functions for time history, "
         "steady state and PSD), from the designer"))
@@ -156,7 +160,7 @@ class AdvCaseP(_EditP):
         for ld in self.loads:
             if ld.kind == "acceleration" and ld.name not in ACCEL:
                 raise ValueError(f"acceleration name is one of {', '.join(ACCEL)}")
-            if t != "buckling" and not ld.function:
+            if t not in ("buckling", *MULTISTEP) and not ld.function:
                 raise ValueError(f"{t} loads need a function")
         if t in TH and (self.steps is None or self.step_size is None):
             raise ValueError("time history needs steps and step_size")
@@ -190,6 +194,18 @@ def _sap_define(sap: Any, p: AdvCaseP) -> None:
     if t == "hyperstatic":
         api_call("HyperStatic.SetCase", lc.HyperStatic.SetCase, p.name)
         api_call("HyperStatic.SetBaseCase", lc.HyperStatic.SetBaseCase, p.name, p.base_case)
+        return
+    if t in MULTISTEP:
+        nm = MULTISTEP[t]
+        obj = getattr(lc, nm)
+        api_call(f"{nm}.SetCase", obj.SetCase, p.name)
+        zeros, ones = [0] * n, [1] * n
+        names_ms = [BUCKLING_ACCEL.get(x, x) if k == "Accel" else x for k, x in zip(kinds, names)]
+        setter = "SetLoads_1" if t == "linear_static_multistep" else "SetLoads"
+        api_call(f"{nm}.{setter}", getattr(obj, setter), p.name, n, kinds, names_ms, sfs, zeros, ones, ones, ones,
+                 zeros)
+        if p.initial_case:
+            api_call(f"{nm}.SetInitialCase", obj.SetInitialCase, p.name, p.initial_case)
         return
     if t == "buckling":
         b = lc.Buckling
@@ -324,7 +340,11 @@ def _etabs_define(sap: Any, p: AdvCaseP) -> dict[str, Any]:
 
 def _case_type(sap: Any, name: str) -> int:
     method = "GetTypeOAPI_1" if hasattr(sap.LoadCases, "GetTypeOAPI_1") else "GetTypeOAPI"
-    return int(api_call("LoadCases." + method, getattr(sap.LoadCases, method), name)[0])
+    t = api_call("LoadCases." + method, getattr(sap.LoadCases, method), name)
+    # SAP2000 27.1 answers nonlinear static 2 with a sub type: 1 nonlinear, 2 staged, 3 multistep (probe_cov2)
+    if int(t[0]) == 2 and len(t) > 1 and int(t[1]) == 3:
+        return 17
+    return int(t[0])
 
 
 def read_case(sap: Any, sw: str, name: str) -> dict[str, Any]:
@@ -356,12 +376,12 @@ def read_case(sap: Any, sw: str, name: str) -> dict[str, Any]:
         return out
     base = {"buckling": "Buckling", "linear_direct_history": "DirHistLinear",
             "nonlinear_direct_history": "DirHistNonlinear", "nonlinear_modal_history": "ModHistNonlinear",
-            "steady_state": "SteadyState", "power_spectral_density": "PSD"}.get(kind)
+            "steady_state": "SteadyState", "power_spectral_density": "PSD", **MULTISTEP}.get(kind)
     if not base:
         return out
     g = _try(sap, f"LoadCases.{base}.GetLoads", name)
     if g:
-        if kind == "buckling":
+        if kind == "buckling" or kind in MULTISTEP:
             out["loads"] = [{"type": str(a), "name": str(b), "factor": float(c)}
                             for a, b, c in zip(as_list(g[1]), as_list(g[2]), as_list(g[3]))]
             pr = _try(sap, "LoadCases.Buckling.GetParameters", name)
@@ -410,14 +430,15 @@ def read_case(sap: Any, sw: str, name: str) -> dict[str, Any]:
 
 @action("define_advanced_load_case", "Create or change a [[ES:buckling, direct-integration time-history (linear or "
         "nonlinear: steps, damping, integration, geometric nonlinearity, initial case), nonlinear modal (FNA) "
-        "time-history, steady-state, ]][[S:power-spectral-density, ]][[ES:or ]]hyperstatic load case (secondary forces of a linear "
+        "time-history, steady-state, ]][[S:power-spectral-density, linear / nonlinear multistep static, ]][[ES:or ]]hyperstatic load case (secondary forces of a linear "
         "static case, e.g. post-tensioning[[EF:; ETABS / SAFE compute them from tendon loads only - a base case without "
         "tendons gives no results]]). Every value from the designer.[[E: ETABS: through its case tables; no PSD "
         "(imports as steady state); steady state keeps hysteretic damping 0.05 (import refused), results via "
         "query_database_table 'Joint Displacements' (Real / Imag).]] "
         "Answers with the case read back.", "Definitions", "edit", AdvCaseP,
         options={"type": {"buckling": "ES", "linear_direct_history": "ES", "nonlinear_direct_history": "ES",
-                          "nonlinear_modal_history": "ES", "steady_state": "ES", "power_spectral_density": "S"}},
+                          "nonlinear_modal_history": "ES", "steady_state": "ES", "power_spectral_density": "S",
+                          "linear_static_multistep": "S", "nonlinear_static_multistep": "S"}},
         fields={"loads": "ES", "modes": "ES", "eigen_tolerance": "ES", "initial_case": "ES", "steps": "ES",
                 "step_size": "ES", "damping": "ES", "integration": "ES", "geometric_nonlinearity": "ES",
                 "modal_case": "ES", "first_frequency": "ES", "last_frequency": "ES", "frequency_increments": "ES",

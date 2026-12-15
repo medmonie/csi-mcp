@@ -2,6 +2,6 @@
 
 One MCP server per program since 0.7.0; each lists only what its program's API can do:
 
-- [ETABS](ACTIONS-ETABS.md): tool `etabs`, 139 actions + help
-- [SAP2000](ACTIONS-SAP2000.md): tool `sap2000`, 153 actions + help
-- [SAFE](ACTIONS-SAFE.md): tool `safe`, 121 actions + help
+- [ETABS](ACTIONS-ETABS.md): tool `etabs`, 141 actions + help
+- [SAP2000](ACTIONS-SAP2000.md): tool `sap2000`, 155 actions + help
+- [SAFE](ACTIONS-SAFE.md): tool `safe`, 129 actions + help

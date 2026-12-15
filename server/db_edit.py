@@ -131,3 +131,29 @@ def edit_table(sap: Any, key: str, new_rows: list[dict[str, Any]],
     res = write_table(sap, key, version, fields, out)
     return {"table": key, "rows_before": len(rows), "rows_after": len(out), "rows_changed": changed,
             "rows_added": len(new_rows), **res}
+
+
+def read_table_csv(sap: Any, key: str) -> tuple[int, list[str], list[dict[str, str]]]:
+    """GetTableForEditingCSVString (coverage plan phase 2): the same rows as read_table, as one CSV string."""
+    import tables_p2
+    fields, data, version = tables_p2.get_editing_csv(sap, key)
+    if not fields or len(set(k.casefold() for k in fields)) != len(fields):
+        raise CSIApiError("GetTableForEditingCSVString", detail="invalid editing fields")
+    rows = [dict(zip(fields, (r + [""] * len(fields))[:len(fields)])) for r in data]
+    return int(version or 0), fields, rows
+
+
+def write_table_csv(sap: Any, key: str, version: int, fields: list[str], rows: list[dict[str, str]]) -> dict[str, Any]:
+    """SetTableForEditingCSVString + ApplyEditedTables; cancels the pending edit when the set or import is refused."""
+    import tables_p2
+    try:
+        tables_p2.set_editing_csv(sap, key, version, fields, [[r.get(f, "") for f in fields] for r in rows])
+        return _apply(sap)
+    except Exception as failure:
+        try:
+            api_call("CancelTableEditing", sap.DatabaseTables.CancelTableEditing)
+        except Exception as cleanup:
+            raise CSIApiError("CancelTableEditing", detail=f"import failed ({failure}) and the pending edit could not "
+                              f"be cancelled ({cleanup})",
+                              hint="Inspect the CSI import session before making another edit.") from failure
+        raise

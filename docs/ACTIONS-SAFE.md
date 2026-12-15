@@ -189,6 +189,9 @@ Any database table (GetTableForDisplayArray) with case / combination selection, 
 | `sort_by_abs` |  | `True` | sort a numeric column by absolute value, default true |
 | `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
 | `export` |  | `auto` | write the filtered rows to a file in the output folder: auto (default) = CSV when the rows are cut to max_rows, csv / xlsx / json = always, none = never (several tables in one workbook: export_tables_to_excel) (one of: auto, csv, xlsx, json, none) |
+| `read_mode` |  | `array` | array (default) \| csv: the table comes as one CSV string (GetTableForDisplayCSVString), faster on big tables (one of: array, csv) |
+| `named_sets` |  | `None` | selected for display during this read, then put back: load_patterns -> names |
+| `output_options` |  | `None` | table output options for this read, then put back: base_reaction_point [x, y, z](null = program's), modes / buckling_modes [first, last] (null = all), multistep_static / nonlinear_static / modal_history / direct_history: envelopes \| step_by_step \| last_step, combinations: envelopes \| multiple_values \| correspondence |
 
 ### `get_analysis_summary`
 
@@ -443,6 +446,32 @@ Start a new blank, grid-only or steel-deck template model in the running program
 | `overwrite` |  | `False` | replace file_path if it exists |
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 
+### `add_or_delete_story`
+
+Add stories above a story (keep the heights or the elevations of the stories above, optionally copy a story's objects) or delete a story (with its objects, or only the story line), as the Story Data form does, or edit one story (elevation, height, master / similar-to, splice). Answers with the stories before and after.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `operation` | yes |  | add: insert stories above a story \| delete: remove a story (as the Story Data form's Add / Delete Story) \| edit: change one story's elevation, height, master / similar-to or splice (one of: edit) |
+| `story` | yes |  | add: the story the new ones go above (Base allowed) \| delete: the story to delete (not Base) |
+| `height` |  | `None` | add: height of each new story (length units) |
+| `count` |  | `1` | add: number of stories (default 1) |
+| `names` |  | `None` | add: names of the new stories, lowest first (default: the program's next free names) |
+| `keep_elevations` |  | `False` | add: false (default) = the stories above move up with their objects (keep story heights) \| true = no story line moves; the story above becomes shorter (keep story elevations) |
+| `replicate_story` |  | `None` | add: copy this story's objects into each new story (not with keep_elevations) |
+| `keep_structure` |  | `False` | delete: false (default) = the story's objects are deleted and the stories above move down \| true = only the story line goes; objects stay and the story above becomes taller |
+| `elevation` |  | `None` | edit: the story's new elevation |
+| `new_height` |  | `None` | edit: the story's new height |
+| `master` |  | `None` | edit: the story is a master story |
+| `similar_to` |  | `None` | edit: the master story it is similar to |
+| `splice` |  | `None` | edit: the story has a column splice above |
+| `splice_height` |  | `0.0` | edit: splice height above the story |
+| `guid` |  | `None` | edit: the story's GUID ('' = a new one from the program) |
+
 ### `set_project_info`
 
 Set project information and merge tolerance. Items: company, client, project, engineer, checker, revision ... - QA traceability inside the model. Answers with the information read back.
@@ -510,7 +539,8 @@ Create or change a frame section: rectangle, circle, I, pipe, tube, angle, chann
 | `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
-| `shape` | yes |  | rectangle \| circle \| i_section \| pipe \| tube \| angle \| channel \| tee \| general (section properties given) \| from_file (a section from a .pro / .xml property file) \| double_angle / double_channel (back to back, `distance` apart; width = overall width of the pair) \| trapezoidal (width = top, bottom_width) \| cover_plated_i (an existing I `base_section` with cover_top / cover_bottom plates) \| cold_hat \| cold_z\| concrete_box \| concrete_cross \| concrete_l \| concrete_pipe \| concrete_tee \| plate \| rod \| steel_angle \| steel_tee (with corner_radius = fillet). Cold-formed shapes: web_thickness = wall thickness (one of: rectangle, circle, i_section, pipe, tube, angle, channel, tee, general, from_file, double_angle, double_channel, trapezoidal, cover_plated_i, cold_hat, cold_z, concrete_box, concrete_cross, concrete_l, concrete_pipe, concrete_tee, plate, rod, steel_angle, steel_tee) |
+| `shape` | yes |  | rectangle \| circle \| i_section \| pipe \| tube \| angle \| channel \| tee \| general (section properties given) \| from_file (a section from a .pro / .xml property file) \| double_angle / double_channel (back to back, `distance` apart; width = overall width of the pair) \| trapezoidal (width = top, bottom_width) \| cover_plated_i (an existing I `base_section` with cover_top / cover_bottom plates) \| cold_hat \| cold_z\| concrete_box \| concrete_cross \| concrete_l \| concrete_pipe \| concrete_tee \| plate \| rod \| steel_angle \| steel_tee (with corner_radius = fillet) \| precast_i (with dimensions as the program's girder form). Cold-formed shapes: web_thickness = wall thickness (one of: rectangle, circle, i_section, pipe, tube, angle, channel, tee, general, from_file, double_angle, double_channel, trapezoidal, cover_plated_i, cold_hat, cold_z, concrete_box, concrete_cross, concrete_l, concrete_pipe, concrete_tee, plate, rod, steel_angle, steel_tee, precast_i) |
+| `dimensions` |  | `None` | precast / hybrid girders, the program's form dimensions in length units: precast_i {b: [B1..B4], d: [D1..D6]} |
 | `material` | yes |  | an existing material |
 | `depth` |  | `None` | t3: overall depth (circle / pipe: outside diameter) |
 | `width` |  | `None` | t2: width / flange width (top flange for I) |
@@ -662,6 +692,24 @@ Create (or with replace change) a rigid or semi-rigid diaphragm and assign it to
 | `floors` |  | `None` | assign it to every horizontal (floor) area of these stories ('all' = every level with floors) |
 | `replace` |  | `False` | change an existing diaphragm's type |
 
+### `define_link_property`
+
+Create or change a link property: linear (spring stiffness and damping per direction U1-R3 in the link's local axes, rigid directions, the rest free) or nonlinear gap / hook (stiffness and opening) or multi-linear elastic (force-deformation points) in chosen directions - nonlinear behaviour acts in nonlinear cases (define_load_case nonlinear_static). Answers with the property read back.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `name` | yes |  | link property name |
+| `type` |  | `linear` | linear (default) \| gap (compression only, after an opening) \| hook (tension only, after an opening) \| multilinear_elastic (force-deformation points); nonlinear behaviour acts in nonlinear cases (one of: linear, gap, hook, multilinear_elastic) |
+| `stiffness` |  | `{}` | linear stiffness per direction, e.g. {'U1': 1000} (force / length, moment / radian); for nonlinear directions the effective stiffness used by linear cases |
+| `fixed` |  | `[]` | directions that are rigid (fixed) instead of springs (one of: U1, U2, U3, R1, R2, R3) |
+| `damping` |  | `{}` | linear damping per direction (optional) |
+| `nonlinear` |  | `{}` | gap / hook / multilinear_elastic: the nonlinear directions, e.g. {'U1': {'stiffness': 1000, 'opening': 0.01}} or {'U1': {'points': [[-0.1, -50], [0, 0], [0.1, 50]]}} Fields: `stiffness?` gap / hook: nonlinear stiffness; `opening?` gap / hook: initial opening; `points?` multilinear_elastic: [[deformation, force], ...] in increasing deformation, through [0, 0] |
+| `replace` |  | `False` | change an existing link property |
+
 ### `define_tendon_property`
 
 Create or change a tendon (strand) property: tendon material and the area of one strand. Answers with the property read back.
@@ -676,6 +724,22 @@ Create or change a tendon (strand) property: tendon material and the area of one
 | `material` | yes |  | a tendon material (define_material type tendon) |
 | `strand_area` | yes |  | area of one strand |
 | `replace` |  | `False` | change an existing property |
+
+### `define_staged_construction`
+
+Create or change a nonlinear staged-construction load case: stages with duration and operations (add / remove structure by group with age, load patterns on new or all objects of a group, section / modifier / release changes), geometric nonlinearity, initial case, and time-dependent material behaviour (creep / shrinkage). Answers with the stages read back.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `name` | yes |  | the staged construction load case |
+| `stages` | yes |  | the stages, in order Fields: `duration?` stage duration (days); `operations` the stage's operations, in order; `operations.operation` add (structure) \| remove (structure) \| load_if_new (load only objects added in this stage) \| load (all objects of the group) \| change_section \| change_modifiers \| change_releases \| change_section_and_age (one of: add, remove, load_if_new, load, change_section, change_modifiers, change_releases, change_section_and_age); `operations.group` the group the operation acts on (set_group); `operations.age?` add: age of the added objects at the stage start (days); `operations.load_type?` load operations: load_pattern \| acceleration (one of: load_pattern, acceleration); `operations.load_name?` load operations: the load pattern (or UX / UY / UZ); change_section: the new section; change_modifiers / change_releases: the named set; `operations.factor?` load operations: scale factor; `output?` save results at the end of this stage; `output_name?` name for this stage's output; `comment?` comment |
+| `geometric_nonlinearity` | yes |  | none \| p_delta \| p_delta_large_displacements (one of: none, p_delta, p_delta_large_displacements) |
+| `initial_case` |  | `None` | start from the end of this nonlinear case |
+| `time_dependent_material` |  | `False` | include time-dependent material behaviour (creep, shrinkage, aging) of materials made time dependent (set_material_time_dependence); stage durations then matter |
+| `replace` |  | `False` | change an existing case |
 
 ### `modify_load_case`
 
@@ -722,6 +786,25 @@ Change a load combination in place. Set or add item factors, remove items. Answe
 | `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+
+### `define_named_set`
+
+Create or change a named definition objects refer to: the links of a point spring property. Values from the designer; answers with it read back.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `kind` | yes |  | point_spring_links (links making up a point spring property) (one of: point_spring_links) |
+| `name` | yes |  | the named set / rebar size / point spring property |
+| `values` |  | `None` | modifiers in the kind's order; rebar_size: [area, diameter] (current units) |
+| `releases_i` |  | `None` | frame_releases: released at I [P, V2, V3, T, M2, M3] |
+| `releases_j` |  | `None` | released at J |
+| `spring_i` |  | `None` | frame_releases: partial fixity springs at I (0 = none) |
+| `spring_j` |  | `None` | springs at J |
+| `links` |  | `None` | point_spring_links: the link properties Fields: `link` an existing link property; `axial_direction?` the link's axial (local 1) direction: 1-3 = +X / +Y / +Z, 4-6 = -X / -Y / -Z (one of: 1, 2, 3, 4, 5, 6); `angle?` the link's local 2 angle (degrees) |
 
 ### `set_frame_rebar`
 
@@ -844,7 +927,7 @@ Define (or delete) a generalized displacement: a named combination of joint disp
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
 | `name` | yes |  |  |
-| `operation` |  | `define` | define (create or replace the definition) \| delete (one of: define, delete) |
+| `operation` |  | `define` | define (create or replace the definition) \| delete \| set_type (change an existing one's gd_type, keeping its points) (one of: define, delete, set_type) |
 | `gd_type` |  | `translational` | translational (result a length) \| rotational (result an angle) (one of: translational, rotational) |
 | `points` |  | `[]` | points and their six scale factors [U1, U2, U3, R1, R2, R3]; e.g. relative drift between two points: upper point [1, 0, 0, 0, 0, 0] and lower point [-1, 0, 0, 0, 0, 0] Fields: `point` ; `factors` scale factors on U1, U2, U3, R1, R2, R3 |
 
@@ -864,6 +947,47 @@ Make a material orthotropic: E1-E3, Poisson's ratios nu12 / nu13 / nu23, thermal
 | `thermal` |  | `[0.0, 0.0, 0.0]` | a1, a2, a3 |
 | `G` | yes |  | G12, G13, G23 (force / area) |
 | `temperature` |  | `0.0` | temperature of the property set (0 = the only set) |
+
+### `define_nonlinear_link_property`
+
+Link properties define_link_property does not cover: dampers (exponential, bilinear, friction spring), plastic (Wen), multi-linear plastic (kinematic / Takeda / pivot), rubber / friction / tension-compression friction isolators. Effective stiffness for linear cases, nonlinear parameters per direction (from the designer); read back.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `name` | yes |  | link property name |
+| `type` | yes |  | damper (exponential Maxwell damper) \| damper_bilinear \| damper_friction_spring \| damper_linear_exponential (SAP2000) \| plastic_wen \| multilinear_plastic \| rubber_isolator \| friction_isolator \| tc_friction_isolator \| triple_pendulum (refused: SAP2000 27.1's API cannot create it) (one of: damper, damper_bilinear, damper_friction_spring, damper_linear_exponential, plastic_wen, rubber_isolator, friction_isolator, tc_friction_isolator, multilinear_plastic, triple_pendulum) |
+| `stiffness` |  | `{}` | effective (linear) stiffness per direction used by linear cases, e.g. {'U1': 1000} |
+| `damping` |  | `{}` | effective damping per direction (optional) |
+| `fixed` |  | `[]` | rigid directions (one of: U1, U2, U3, R1, R2, R3) |
+| `nonlinear` |  | `{}` | the nonlinear directions and their parameters, e.g. {'U1': {'k': 1000, 'yield_force': 10, 'ratio': 0.1, 'exp': 2}}; which parameters a type takes is listed in the help Fields: `k?` nonlinear stiffness (force / length); `c?` damping coefficient; `c_exp?` damping exponent; `c_yield?` bilinear damper: damping coefficient after yield; `force_limit?` force limit; `k1?` friction spring: loading stiffness; `k2?` friction spring: unloading stiffness; `u0?` friction spring: precompression displacement; `us?` friction spring: stop displacement; `direction?` friction spring: CSI direction code (integer); `yield_force?` yield force; `ratio?` post-yield stiffness ratio; `exp?` yielding exponent (Wen); `slow?` friction coefficient, slow; `fast?` friction coefficient, fast; `rate?` rate parameter (time / length); `radius?` net pendulum radius; `slow_t?` tension friction coefficient, slow; `fast_t?` tension friction coefficient, fast; `rate_t?` tension rate parameter; `points?` multilinear_plastic: [[deformation, force], ...] in increasing deformation, through [0, 0]; `hysteresis?` multilinear_plastic: hysteresis model (one of: kinematic, takeda, pivot); `pivot?` multilinear_plastic pivot model: [alpha1, alpha2, beta1, beta2, eta] |
+| `pendulum` |  | `None` | triple_pendulum: its parameters Fields: `k1` triple pendulum: stiffness of the inner slider (force / length); `damping?` triple pendulum: damping ratio; `k` per surface (outer top, outer bottom, inner): k; `slow` per surface: friction coefficient, slow; `fast` per surface: friction coefficient, fast; `rate` per surface: rate parameter; `radius` per surface: radius; `stop_distance` per surface: stop distance; `height_out` outer height; `height_in` inner height |
+| `tension` |  | `None` | tc_friction_isolator: {'kt': tension stiffness, 'dis': gap opening, 'dist': tension gap, 'damping': ratio} |
+| `friction_damping` |  | `0.0` | friction_isolator: damping ratio |
+| `shear_distance` |  | `[0.0, 0.0]` | [dj2, dj3]: distance from end J where the shear deformation is located (U2, U3) |
+| `replace` |  | `False` | change an existing link property |
+
+### `set_link_property_options`
+
+A link property's weight, mass and rotational inertia, P-delta moment parameters, and the length / area a line / area spring property is defined for, acceptance criteria (values from the designer); read back.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `name` | yes |  | an existing link property |
+| `weight` |  | `None` | weight of one link (force) |
+| `mass` |  | `None` | translational mass of one link |
+| `rotational_inertia` |  | `None` | rotational mass moments of inertia about local 1, 2, 3 |
+| `pdelta` |  | `None` | the four P-delta moment parameters as the program lists them: [M2 at I, M2 at J, M3 at I, M3 at J] (fractions of P x delta) |
+| `defined_for_length` |  | `None` | line springs: the length the property is defined for (0 = per unit length is not used) |
+| `defined_for_area` |  | `None` | area springs: the area the property is defined for |
+| `acceptance` |  | `None` | acceptance criteria (performance-based design): {type: force \| deformation, symmetric: bool, criteria: {U1 ... R3: [IO, LS, CP] or [IO, LS, CP, IO-, LS-, CP-]}} - directions left out are inactive |
 
 ### `set_cracking_analysis_options`
 
@@ -939,7 +1063,7 @@ Shell design settings of an area section, from the designer: rebar material, reb
 
 ### `set_load_case_options`
 
-Options of an existing load case that define_load_case leaves at the program's defaults, from the designer: response spectrum eccentricity, sign method; modal eigen solver parameters; nonlinear static / staged solution control, hinge unloading and target force. Answers with the options read back.
+Options of an existing load case that define_load_case leaves at the program's defaults, from the designer: response spectrum eccentricity, sign method; modal eigen solver parameters; nonlinear static / staged solution control, hinge unloading and target force; mass source and staged results saved. Answers with the options read back.
 
 | parameter | required | default | description |
 |---|---|---|---|
@@ -955,6 +1079,8 @@ Options of an existing load case that define_load_case leaves at the program's d
 | `solution_control` |  | `None` | nonlinear static / staged construction: solution control Fields: `max_total_steps` maximum total steps per stage; `max_null_steps` maximum null (zero) steps; `max_constant_stiffness_iterations` maximum constant-stiffness iterations per step; `max_newton_iterations` maximum Newton-Raphson iterations per step; `convergence_tolerance` iteration convergence tolerance (relative); `event_stepping?` use event-to-event stepping; `event_tolerance?` event lumping tolerance (relative); `max_line_searches?` maximum line searches per iteration; `line_search_tolerance?` line-search acceptance tolerance; `line_search_step_factor?` line-search step factor |
 | `hinge_unloading` |  | `None` | nonlinear static / staged: hinge unloading method (one of: unload_entire_structure, apply_local_redistribution, restart_using_secant) |
 | `target_force` |  | `None` | nonlinear static / staged: target-force iteration parameters Fields: `tolerance` relative convergence tolerance; `max_iterations` maximum iterations per stage; `acceleration_factor` acceleration factor; `continue_if_not_converged?` continue analysis if not converged |
+| `mass_source` |  | `None` | nonlinear static / staged construction: the mass source ('' = from the previous case or the default) |
+| `staged_results_saved` |  | `None` | staged construction: which results are saved Fields: `option` results saved for the staged case (one of: end_of_final_stage, end_of_each_stage, start_and_end_of_each_stage, two_or_more_times); `min_steps?` two_or_more_times: minimum steps for instantaneous load; `min_steps_time_dependent?` two_or_more_times: minimum steps for time-dependent items |
 
 ### `define_section_cut`
 
@@ -966,6 +1092,8 @@ Define (or delete) a section cut: the forces of a group's objects summed at its 
 | `operation` |  | `define` | define (default) \| delete (one of: define, delete) |
 | `group` |  | `None` | define: the group whose objects' forces the cut sums (the cut is the group's boundary unless quad is given) |
 | `quad` |  | `None` | the four corners [[x, y, z], ...] of the cutting plane (a quadrilateral); the forces of the group's objects crossing it are summed |
+| `extra_quads` |  | `None` | more cutting quadrilaterals for the same cut (with quad), each four [x, y, z] corners - e.g. the walls of a core (SectCut.AddQuad) |
+| `advanced_axes` |  | `None` | analysis cut advanced local axes: {axis_reference: {direction: ['+Z', '+X']} or {vector: [x, y, z]}, plane_reference: {...}, plane: 12 \| 13 \| 21 \| 23 \| 31 \| 32, coordinate_system: 'Global'} |
 | `cut_type` |  | `analysis` | analysis (default) \| wall / spandrel / slab: a design cut (forces in design convention) (one of: analysis, wall, spandrel, slab) |
 | `result_point` |  | `None` | [x, y, z] the forces are reported about; omitted = the program's default (the centroid) |
 | `side` |  | `None` | which side's forces are reported; omitted = the program's (one of: positive, negative) |
@@ -1173,6 +1301,59 @@ Delete frames, areas (names or a group); points are deleted only when nothing is
 | `kind` | yes |  | points \| frames \| areas (one of: points, frames, areas) |
 | `names` |  | `None` | objects to delete |
 | `group` |  | `None` | a group: all its objects of this kind |
+
+### `create_links`
+
+Add link objects with a link property: two-joint links between points, or one-joint (grounded) links at a point. Answers with the link names, points and property read back.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `property` | yes |  | an existing link property |
+| `links` | yes |  | links to add Fields: `point1` first point; `point2?` second point; omit for a one-joint (grounded) link; `name?` name for the link |
+
+### `assign_object_extras`
+
+Object assignments beyond the main actions: group membership of any object, special points and point mass by volume / weight, advanced local axes of links. One assignment per call on names or a group; answers with what reads back.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `object_type` | yes |  | point \| frame \| area \| link \| tendon (one of: point, frame, area, link, tendon) |
+| `what` | yes |  | advanced_local_axes (links) \| group (add to or remove from a group) \| special_point \| mass_by_volume \| mass_by_weight (points) (one of: advanced_local_axes, group, special_point, mass_by_volume, mass_by_weight) |
+| `names` |  | `None` | object names |
+| `group` |  | `None` | or a group of objects to assign to |
+| `active` |  | `True` | advanced_local_axes: false removes them |
+| `axis_reference` |  | `None` | advanced_local_axes: the axis reference Fields: `direction?` primary and secondary coordinate directions, e.g. ['+Z', '+X'] (+X -X +Y -Y +Z -Z +CR +CA +CZ +SR +SA +SB and their negatives); `vector?` or a user vector |
+| `plane_reference` |  | `None` | advanced_local_axes: the plane reference Fields: `direction?` primary and secondary coordinate directions, e.g. ['+Z', '+X'] (+X -X +Y -Y +Z -Z +CR +CA +CZ +SR +SA +SB and their negatives); `vector?` or a user vector |
+| `plane` |  | `12` | advanced_local_axes: the local plane the plane reference sets (12, 13, 21, 23, 31, 32) (one of: 12, 13, 21, 23, 31, 32) |
+| `local_axis` |  | `1` | advanced_local_axes: the local axis the axis reference sets (1 for frames, links; 3 for areas, solids, points) (one of: 1, 2, 3) |
+| `coordinate_system` |  | `Global` | coordinate system of directions and vectors |
+| `group_name` |  | `None` | group: the group |
+| `remove` |  | `False` | group: remove from the group instead of adding |
+| `temperature` |  | `None` | material_temperature: the temperature |
+| `joint_pattern` |  | `None` | material_temperature: a joint pattern the temperature is multiplied by \| pressure_pattern / delete_pattern_value: the joint pattern |
+| `special` |  | `True` | special_point: true keeps a point with nothing connected |
+| `material` |  | `None` | mass_by_volume: the material whose mass per volume is used |
+| `mass` |  | `None` | mass_by_volume: volumes U1 U2 U3 R1 R2 R3 (L3, L5) \| mass_by_weight: weights (F, F L2) |
+| `local` |  | `True` | mass: in the point local axes (false = global) |
+| `replace` |  | `False` | mass / pressure_pattern: replace what is there (else add) |
+| `merge_number` |  | `None` | merge_number: points with different numbers are not merged |
+| `zero_pressure_z` |  | `None` | pressure_pattern: Z where the value is zero |
+| `unit_weight` |  | `None` | pressure_pattern: weight per volume |
+| `uniform` |  | `0.0` | pressure_pattern: added uniform value per area |
+| `restriction` |  | `all` | pressure_pattern: values kept (one of: all, zero_negative, zero_positive) |
+| `curve` |  | `arc_third_point` | curved: arc_third_point \| arc_third_point_name \| arc_planar_point_radius \| parabola_third_point \| parabola_third_point_name (one of: arc_third_point_name, arc_third_point, arc_planar_point_radius, parabola_third_point_name, parabola_third_point) |
+| `point` |  | `None` | curved: the third point (or the planar point) [x, y, z] |
+| `point_name` |  | `None` | curved: an existing point as the third point |
+| `radius` |  | `0.0` | curved: arc_planar_point_radius radius |
+| `segments` |  | `8` | curved: internal segments |
+| `fd_property` |  | `None` | frequency_dependent_property: the property or 'None' |
 
 ### `assign_frame_advanced`
 
@@ -1590,6 +1771,7 @@ Read or edit any importable database table - the bulk route for definitions and 
 | `rows_file` |  | `None` | edit: CSV or XLSX whose header row holds field keys; its rows are upserted on key_fields (added when key_fields is empty) |
 | `sheet` |  | `None` | rows_file XLSX: the sheet (default the first) |
 | `allow_empty` |  | `False` | edit: allow an edit that leaves a non-empty table empty |
+| `transfer` |  | `array` | how the table goes to and from the program: array (default) \| csv (one CSV string each way: GetTableForEditingCSVString / SetTableForEditingCSVString) (one of: array, csv) |
 | `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
 | `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
@@ -1728,12 +1910,16 @@ Run the program's design for one kind (code and combinations as set in the model
 
 ### `design_operations`
 
-Design operations from the designer, one per call: reset a kind's design overwrites; design members with a named section (or the last analysis section); stop auto-selection for members; steel / composite drift and period targets. Answers with what reads back.
+Design operations from the designer, one per call: reset a kind's design overwrites; design members with a named section (or the last analysis section); stop auto-selection for members; steel / composite drift and period targets; delete a kind's design results; concrete shell design requests (rename, combinations, groups); rename / delete design strips. Answers with what reads back.
 
 | parameter | required | default | description |
 |---|---|---|---|
 | `kind` | yes |  | design kind (as get_design_settings) (one of: steel_frame, concrete_frame, concrete_slab, composite_beam, composite_column, concrete_shell) |
-| `operation` | yes |  | reset_overwrites \| set_design_section (members + section) \| set_auto_select_null (members) \| target_displacements (items) \| target_periods (modal_case + items) (one of: reset_overwrites, set_design_section, set_auto_select_null, target_displacements, target_periods) |
+| `operation` | yes |  | reset_overwrites \| set_design_section (members + section) \| set_auto_select_null (members) \| target_displacements (items) \| target_periods (modal_case + items) \| delete_results \| concrete_shell: rename_request / request_combinations / request_auto_combination (load cases) / request_groups (request + new_name / items)\| concrete_slab: rename_strip / delete_strip (strip + new_name) (one of: reset_overwrites, set_design_section, set_auto_select_null, target_displacements, target_periods, delete_results, rename_request, request_combinations, request_auto_combination, request_groups, rename_strip, delete_strip) |
+| `request` |  | `None` | concrete_shell: the design request |
+| `strip` |  | `None` | concrete_slab: the design strip |
+| `new_name` |  | `None` | rename_request / rename_strip: the new name |
+| `items` |  | `None` | request_combinations: combinations \| request_auto_combination: load cases \| request_groups: groups |
 | `names` |  | `None` | set_design_section / set_auto_select_null: frames |
 | `group` |  | `None` | or a group's frames |
 | `section` |  | `None` | set_design_section: an existing frame section, named by the designer |
