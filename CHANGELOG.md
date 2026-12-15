@@ -53,8 +53,14 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
     the stories forming one pier (P1, P2 ...).
   - modify_load_case (new): change a case in place - pattern scale factors (add / remove), spectrum / history
     factors, linear <-> nonlinear static keeping the loads, P-Delta, initial case, design load type, name.
-  - plot_results loads: each pattern's input loads in plan per level (area loads by value, frame distributed /
-    point loads to scale, joint loads), with grids; also in export_report plots.
+  - plot_results loads: each pattern's input loads. load_view 3d (default) draws the whole model as the programs'
+    3-D Display > Load Assigns, compared side by side with ETABS 24, SAP2000 27 and SAFE 24
+    (tests/live_loads_compare.py, tests/loads_compare_sheet.py): load diagrams standing on the frames in the load
+    direction with arrows onto them, values at the ends of a varying load and the middle of a uniform one, point
+    and joint loads as single arrows with the value at the tail, area loads as the value at the centre (SAP2000:
+    the global vector "0, 0, -4"), black ink (SAP2000 blue), global axes, title "Load Assigns (pattern) [units]"
+    and the load directions. Values read back equal the assigned ones in all three. load_view plan keeps the plan
+    per level (areas coloured by value, frame loads laid flat), with grids. Also in export_report plots.
   - Run flags and active DOF were already in set_analysis_options; checked again live in all three.
   - Tool description budget 21 000 characters per program (was 20 000) for the new actions.
 - MAT_TYPES: 9 = Soil. Stale units arguments removed from live_86 / live_88 / live_811.

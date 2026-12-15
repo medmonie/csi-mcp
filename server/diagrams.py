@@ -1114,3 +1114,171 @@ def load_plan(geo: dict[str, Any], z: float, loads: dict[str, list], w: float, h
         leg.append((NEG, "joint loads"))
     _legend(d, w, leg)
     return d, (sum(1 for a in areas if a["name"] in aval), len(fl), npt)
+
+
+# --------------------------------------------------------------------------- load assigns, 3-D (as the programs)
+
+LOAD_INK = {"ETABS": "#111111", "SAFE": "#111111", "SAP2000": "#1f3fd0"}   # measured: black diagrams, SAP2000 blue
+AXES = (("X", "#d62828"), ("Y", "#2b9348"), ("Z", "#1d4ed8"))
+
+
+def load_dir_vector(di: str, axes: tuple[Pt, Pt, Pt] | None = None) -> Pt:
+    """Unit vector of a CSI load direction name (Gravity = -Z; Local1..3 from the object's local axes)."""
+    g = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0), "Gravity": (0.0, 0.0, -1.0)}
+    key = di.replace("Projected", "")
+    if key in g:
+        return g[key]
+    if key.startswith("Local") and axes:
+        return axes[int(key[-1]) - 1]
+    return (0.0, 0.0, -1.0)
+
+
+def _arrow(d, a: tuple[float, float], b: tuple[float, float], ink: str, head: float = 2.6, width: float = 0.6):
+    """Arrow from a to b (head at b)."""
+    from reportlab.graphics.shapes import Line, Polygon
+    d.add(Line(a[0], a[1], b[0], b[1], strokeColor=_c(ink), strokeWidth=width))
+    L = math.hypot(b[0] - a[0], b[1] - a[1])
+    if L < 1e-6:
+        return
+    ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+    h = min(head, L * 0.6)
+    d.add(Polygon([b[0], b[1], b[0] - ux * h - uy * h * 0.45, b[1] - uy * h + ux * h * 0.45,
+                   b[0] - ux * h + uy * h * 0.45, b[1] - uy * h - ux * h * 0.45], fillColor=_c(ink),
+                  strokeColor=None))
+
+
+def _area_normal(coords: list) -> Pt:
+    nx = ny = nz = 0.0
+    for i, p in enumerate(coords):
+        q = coords[(i + 1) % len(coords)]
+        nx += (p[1] - q[1]) * (p[2] + q[2])
+        ny += (p[2] - q[2]) * (p[0] + q[0])
+        nz += (p[0] - q[0]) * (p[1] + q[1])
+    n = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+    return (nx / n, ny / n, nz / n)
+
+
+def load_3d(geo: dict[str, Any], loads: dict[str, list], w: float, h: float, style: str = "ETABS"):
+    """One load pattern on the whole model in the programs' 3-D view (Display > Load Assigns): members grey, frame
+    distributed loads as load diagrams standing on the frame in the load direction with arrows onto it (values at
+    the ends of a varying load, at the middle of a uniform one), frame point loads and joint loads as single arrows
+    with their value at the tail, area uniform loads as their value at the area's centre (SAP2000: the global
+    vector "Fx, Fy, Fz"), global axes at the origin. loads = {'areas': [(name, value, dir)], 'frames': [(name, rd1,
+    rd2, v1, v2, dir)], 'frame_points': [(name, rd, value, dir)], 'points': [(name, [F1, F2, F3, M1, M2, M3])]}.
+    Returns (drawing, counts)."""
+    from reportlab.graphics.shapes import Line, Polygon, Rect
+    ink = LOAD_INK.get(style, "#111111")
+    d = _drawing(w, h)
+    xyz = _all_xyz(geo) or [(0.0, 0.0, 0.0)]
+    size = max(max(p[i] for p in xyz) - min(p[i] for p in xyz) for i in range(3)) or 1.0
+    byname = {f["name"]: f for f in geo["frames"]}
+    pts = {p["name"]: p for p in geo["points"]}
+    fl = [x for x in loads.get("frames", []) if x[0] in byname]
+    fp = [x for x in loads.get("frame_points", []) if x[0] in byname]
+    jl = [x for x in loads.get("points", []) if x[0] in pts]
+    wmax = max((max(abs(x[3]), abs(x[4])) for x in fl), default=0.0)
+    kd = 0.09 * size / wmax if wmax > 0 else 0.0           # distributed load: largest = 9 % of the model size
+    la = 0.12 * size                                       # point / joint arrows
+    # frame the drawing on the model plus the load tails
+    extra: list[Pt] = []
+    for n, r1, r2, v1, v2, di in fl:
+        f = byname[n]
+        u = load_dir_vector(di, default_axes(_p1(f), _p2(f)))
+        for r, val in ((r1, v1), (r2, v2)):
+            p = tuple(a + (b - a) * r for a, b in zip(_p1(f), _p2(f)))
+            extra.append(tuple(c - uu * kd * val for c, uu in zip(p, u)))
+    for n, rd, val, di in fp:
+        f = byname[n]
+        u = load_dir_vector(di, default_axes(_p1(f), _p2(f)))
+        p = tuple(a + (b - a) * rd for a, b in zip(_p1(f), _p2(f)))
+        extra.append(tuple(c - uu * la * (1 if val >= 0 else -1) for c, uu in zip(p, u)))
+    for n, f6 in jl:
+        p = pts[n]
+        for k in range(3):
+            if abs(f6[k]) > 1e-12:
+                extra.append(tuple(c - (la if j == k else 0) * (1 if f6[k] >= 0 else -1)
+                                   for j, c in enumerate((p["x"], p["y"], p["z"]))))
+    v = _View([_iso(p) for p in xyz + extra], w - 4, h - 26, margin=22, y0=16)
+    P = lambda p: v(*_iso(p))  # noqa: E731
+    labels: list[tuple[float, float, str]] = []
+    aval = {n: (val, di) for n, val, di in loads.get("areas", [])}
+    for a in sorted(geo["areas"], key=lambda a: a["z_max"]):
+        flat = [c for p in a["coords"] for c in P(tuple(p))]
+        d.add(Polygon(flat, fillColor=_c("#e4e4e4"), strokeColor=_c(GREY), strokeWidth=0.35))
+        if a["name"] in aval:
+            val, di = aval[a["name"]]
+            if style == "SAP2000":
+                vec = load_dir_vector(di, (None, None, _area_normal(a["coords"])))   # type: ignore[arg-type]
+                txt = ", ".join(_fmt(round(val * c, 10) + 0.0) for c in vec)
+            else:
+                txt = _fmt(val)
+            labels.append((sum(flat[0::2]) / (len(flat) / 2), sum(flat[1::2]) / (len(flat) / 2), txt))
+    for f in geo["frames"]:
+        (x1, y1), (x2, y2) = P(_p1(f)), P(_p2(f))
+        d.add(Line(x1, y1, x2, y2, strokeColor=_c("#5a6f9a"), strokeWidth=0.7))
+    for p in geo["points"]:
+        if p["restraint"]:
+            x, y = P((p["x"], p["y"], p["z"]))
+            _support(d, x, y, p["restraint"])
+    for n, r1, r2, v1, v2, di in fl:
+        f = byname[n]
+        a, b = _p1(f), _p2(f)
+        u = load_dir_vector(di, default_axes(a, b))
+        at = lambda r: tuple(s + (e - s) * r for s, e in zip(a, b))  # noqa: E731
+        tail = lambda p, val: tuple(c - uu * kd * val for c, uu in zip(p, u))  # noqa: E731
+        p1, p2 = at(r1), at(r2)
+        t1, t2 = tail(p1, v1), tail(p2, v2)
+        sp1, sp2, st1, st2 = P(p1), P(p2), P(t1), P(t2)
+        d.add(Line(*sp1, *st1, strokeColor=_c(ink), strokeWidth=0.6))
+        d.add(Line(*st1, *st2, strokeColor=_c(ink), strokeWidth=0.6))
+        d.add(Line(*sp2, *st2, strokeColor=_c(ink), strokeWidth=0.6))
+        L = math.dist(p1, p2)
+        n_arr = max(2, min(9, int(L / (0.08 * size)) + 1))
+        for i in range(1, n_arr):
+            r = i / n_arr
+            q = tuple(s + (e - s) * r for s, e in zip(p1, p2))
+            val = v1 + (v2 - v1) * r
+            if abs(val) * kd > 1e-9:
+                _arrow(d, P(tail(q, val)), P(q), ink, head=2.2, width=0.45)
+        if abs(v1 - v2) < 1e-9:
+            m = P(tail(at((r1 + r2) / 2), v1))
+            labels.append((m[0], m[1] + 2, _fmt(v1)))
+        else:
+            labels.append((st1[0], st1[1] + 2, _fmt(v1)))
+            labels.append((st2[0], st2[1] + 2, _fmt(v2)))
+    for n, rd, val, di in fp:
+        f = byname[n]
+        a, b = _p1(f), _p2(f)
+        u = load_dir_vector(di, default_axes(a, b))
+        q = tuple(s + (e - s) * rd for s, e in zip(a, b))
+        sgn = 1 if val >= 0 else -1
+        t = tuple(c - uu * la * sgn for c, uu in zip(q, u))
+        _arrow(d, P(t), P(q), "#111111", head=3.0, width=0.8)
+        st = P(t)
+        labels.append((st[0], st[1] + 2, _fmt(abs(val))))
+    for n, f6 in jl:
+        p = pts[n]
+        q = (p["x"], p["y"], p["z"])
+        for k in range(3):
+            if abs(f6[k]) > 1e-12:
+                sgn = 1 if f6[k] >= 0 else -1
+                t = tuple(c - (la if j == k else 0) * sgn for j, c in enumerate(q))
+                _arrow(d, P(t), P(q), "#111111", head=3.0, width=0.8)
+                st = P(t)
+                labels.append((st[0], st[1] + 2, _fmt(abs(f6[k]))))
+        mom = ", ".join(f"M{k - 2} {_fmt(f6[k])}" for k in range(3, 6) if abs(f6[k]) > 1e-12)
+        if mom:
+            x, y = P(q)
+            labels.append((x + 10, y - 6, mom))
+    # global axes at the origin (as the programs)
+    o = (min(p[0] for p in xyz), min(p[1] for p in xyz), min(p[2] for p in xyz))
+    al = 0.08 * size
+    for k, (name, col) in enumerate(AXES):
+        e = tuple(c + (al if j == k else 0) for j, c in enumerate(o))
+        _arrow(d, P(o), P(e), col, head=2.4, width=0.7)
+        x, y = P(e)
+        _text(d, x + 2, y + 1, name, 5.5, col, "start")
+    for x, y, txt in labels[:LABEL_CAP]:
+        d.add(Rect(x - len(txt) * 1.45, y - 1.2, len(txt) * 2.9, 6.6, fillColor=_c("#ffffff"), strokeColor=None))
+        _text(d, x, y, txt, 5.4, DARK)
+    return d, (len([a for a in geo["areas"] if a["name"] in aval]), len(fl) + len(fp), len(jl))

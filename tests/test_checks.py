@@ -32,3 +32,19 @@ def test_modify_load_case_needs_a_change():
     with pytest.raises(ValueError):
         cases_edit.ModifyCaseP(software="ETABS", name="C1")
     assert cases_edit.ModifyCaseP(software="SAFE", name="C1", factors={"D": 1.2}).factors == {"D": 1.2}
+
+
+def test_load_3d_draws_all_kinds():
+    import diagrams as dg
+    geo = {"points": [{"name": n, "x": x, "y": y, "z": 0.0, "restraint": "pinned" if n in "12" else None}
+                      for n, x, y in (("1", 0, 0), ("2", 6, 0), ("3", 6, 8), ("4", 0, 8))],
+           "frames": [{"name": "B1", "x1": 0, "y1": 0, "z1": 0, "x2": 6, "y2": 0, "z2": 0, "section": "B"}],
+           "areas": [{"name": "A1", "coords": [[0, 0, 0], [6, 0, 0], [6, 8, 0], [0, 8, 0]], "z_min": 0, "z_max": 0}]}
+    loads = {"areas": [("A1", 4.0, "Gravity")], "frames": [("B1", 0.2, 0.8, 5.0, 15.0, "Gravity")],
+             "frame_points": [("B1", 0.5, 25.0, "Gravity")], "points": [("3", [10.0, 0, -30.0, 0, 0, 0])]}
+    for style in ("ETABS", "SAP2000", "SAFE"):
+        d, counts = dg.load_3d(geo, loads, 520, 400, style)
+        assert counts == (1, 2, 1)
+    assert dg.load_dir_vector("Gravity") == (0.0, 0.0, -1.0)
+    assert dg.load_dir_vector("ProjectedX") == (1.0, 0.0, 0.0)
+    assert dg.load_dir_vector("Local3", ((1, 0, 0), (0, 0, 1), (0, -1, 0))) == (0, -1, 0)

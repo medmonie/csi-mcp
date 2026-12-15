@@ -58,6 +58,10 @@ class PlotP(Params):
         "loads, joint loads), as the programs' load assign display"))
     load_patterns: list[str] | None = Field(default=None, max_length=40, description=(
         "loads: the load patterns to draw (default every pattern that has loads)"))
+    load_view: Literal["3d", "plan"] = Field(default="3d", description=(
+        "loads: 3d = the whole model per pattern as the programs' 3-D load assign display (load diagrams and arrows "
+        "in the load direction, values; SAP2000 area loads as the global vector) | plan = per level in plan, areas "
+        "coloured by value and frame loads laid flat"))
     load_case_or_combo: str | None = Field(default=None, min_length=1, description=(
         "the load case or combination to plot (one); not used by punching (the design combinations govern)"))
     components: list[str] | None = Field(default=None, max_length=8, description=(
@@ -692,6 +696,9 @@ def _loads(p: PlotP, sap: Any, sw: str, u: dict, out: dict[str, Any], plan: "_Pl
     if not pats:
         raise CSIValidationError("No loads are assigned in the model.")
     geo = plan.geo()
+    if p.load_view == "3d":
+        _loads_3d(p, raw, pats, geo, sw, u, out)
+        return
     stories = _stories(sap)
     zof = {q["name"]: q["z"] for q in geo["points"]}
     fz = {f["name"]: (f["z1"], f["z2"]) for f in geo["frames"]}
@@ -741,6 +748,33 @@ def _loads(p: PlotP, sap: Any, sw: str, u: dict, out: dict[str, Any], plan: "_Pl
             out["files"].append({"path": _save(d, f"{sw}_loads_{pat}_{where}"), "title": title,
                                  "component": pat, "where": where, "loaded_areas": na, "loaded_frames": nf,
                                  "loaded_points": npt})
+
+
+def _loads_3d(p: PlotP, raw: dict[str, list], pats: list[str], geo: dict[str, Any], sw: str, u: dict,
+              out: dict[str, Any]) -> None:
+    names = {k: {x["name"] for x in geo[k]} for k in ("areas", "frames", "points")}
+    for pat in pats:
+        loads = {"areas": [(n, val, di) for n, pt, val, di in raw["areas"] if pt == pat and n in names["areas"]],
+                 "frames": [(n, r1, r2, v1, v2, di) for n, pt, r1, r2, v1, v2, di in raw["frames"]
+                            if pt == pat and n in names["frames"]],
+                 "frame_points": [(n, rd, val, di) for n, pt, rd, val, di in raw["frame_points"]
+                                  if pt == pat and n in names["frames"]],
+                 "points": [(n, f) for n, pt, f in raw["points"] if pt == pat and n in names["points"]]}
+        if not any(loads.values()):
+            out["skipped"].append((f"loads {pat}", "no loads in this pattern"))
+            continue
+        if len(out["files"]) >= p.max_plots:
+            out["skipped"].append((f"loads {pat}", f"max_plots {p.max_plots} reached"))
+            continue
+        d, (na, nf, npt) = dg.load_3d(geo, loads, W, H, sw)
+        dirs = sorted({x[-1] for k in ("areas", "frames", "frame_points") for x in loads[k]})
+        f_, l_ = u["force"], u["length"]
+        title = (f"3-D View  Load Assigns ({pat})  [{f_}/{l_}\u00b2, {f_}/{l_}, {f_}]  "
+                 f"{', '.join(dirs) or 'Global'}")
+        _title(d, title)
+        out["files"].append({"path": _save(d, f"{sw}_loads_{pat}_3D"), "title": title, "component": pat,
+                             "where": "3-D", "loaded_areas": na, "loaded_frames": nf, "loaded_points": npt,
+                             "directions": dirs})
 
 
 # --------------------------------------------------------------------------- action
