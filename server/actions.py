@@ -1051,6 +1051,7 @@ import plots  # noqa: E402,F401 - registers plot_results (0.36.0, result picture
 import checks  # noqa: E402,F401 - registers check_model / fix_model (0.36.0)
 import cases_edit  # noqa: E402,F401 - registers modify_load_case (0.36.0)
 import nonuniform  # noqa: E402,F401 - registers assign_nonuniform_area_load (0.36.0)
+import housekeeping  # noqa: E402,F401 - coverage plan phase 1 (0.36.0)
 import rebar  # noqa: E402,F401 - registers set_frame_rebar
 import sections  # noqa: E402,F401 - registers non-prismatic and Section Designer sections
 import excel_export  # noqa: E402,F401 - registers export_tables_to_excel

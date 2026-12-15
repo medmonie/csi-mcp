@@ -75,6 +75,38 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
   object's own joints (one undivided wall gave 360 kN); the action warns when the free surface cuts an area and
   says to divide it. Drawn in the 3-D load plot (arrows normal to the shell, outline on the outer edges, each value
   once). PointObj.SetPatternByPressure (SAP2000) is not wrapped: the hydrostatic rule gives the same pattern.
+- Coverage plan phase 1 (gaps G01 - G08; tests/live_cov1.py, ETABS 24, SAP2000 27.1, SAFE 24, all checks pass):
+  - manage_definitions (new): rename / delete named definitions of 29 kinds (materials, sections, springs, links,
+    tendons, patterns, cases, combinations, groups, functions, constraints, diaphragms, pier / spandrel labels, grid /
+    coordinate systems, mass sources, joint patterns, named modifier / release sets), SAP2000 group clear and default
+    mass source, function convert to user. Delete checks the references first (frames / areas using a section,
+    sections using a material, cases using a pattern, combinations using a case or combination) and refuses what is
+    in use; dry run lists them.
+  - get_project_info / set_project_info (new): project information items, SAP2000 user comment and present
+    coordinate system, merge tolerance. Measured: ETABS / SAFE keep only their own item names (others are reported
+    as not_kept); SAP2000 keeps any item.
+  - tree_suspended: ETABS / SAFE TreeSuspendUpdateData around manage_definitions and build_model_from_spec.
+  - set_imperfections (new): mode / buckling shape scaled to a maximum displacement, or a case's displacements x a
+    factor; reset. Hand check (SAP2000): cantilever 4 m, mode 1 scaled to 20 mm, P = 100 kN at the top gives a base
+    moment of 2.000 kN m = P x 0.02. Measured: the shape must be read with the results present (an unlock deletes
+    them and the call fails); SAFE moves joints opposite to the case's displacements, so the factor is sent negated
+    (a slab's middle joint then moves 10 x its 8.36 mm deflection downwards); ETABS 24 moves joints only vertically
+    whatever mode or direction is given, so only reset is offered there (use notional loads).
+  - create_analysis_model (new): Analyze.CreateAnalysisModel with element counts. Measured: SAP2000 waits on a
+    hidden save prompt for a never-saved model (refused); ETABS and SAFE skip the next run until the model is
+    reopened, so it is saved and reopened afterwards.
+  - get_design_details (new): ETABS / SAFE rebar selection preferences (beams 24 items, columns 12, ETABS piers 24
+    and spandrels 15, names from the API help) and seismic framing type per frame; SAP2000 steel design detail tables
+    per member (GetDetailResultsValue / Text, any 'Steel Design <n>' table) and combination auto-generation flags.
+    Measured: with AISC 360-16 the detail values equal the design table (123 fields); with Chinese 2018 the calls
+    answer zeros, so the same table is read instead (183 fields equal).
+  - modify_combination (new): set / add factors and remove items in all three; SAP2000 also type, note and name.
+  - add_quick_material (new, SAP2000): PropMaterial.AddQuick by grade name (15 steel, 15 concrete, 11 rebar, 2
+    tendon grades, names measured) or the program's code number (aluminum, cold-formed).
+  - get_results: modes / buckling_modes ranges (the program's setting is put back; SAP2000 answers empty rows for
+    the other modes, now dropped), SAP2000 psd_output, steady_state_output / _phase and section_cuts.
+  - new_model: SAP2000 templates frame_2d (portal / braced), frame_3d (open / perimeter / beam-slab / flat plate),
+    beam, wall, solid_block; ETABS / SAFE steel_deck.
 - MAT_TYPES: 9 = Soil. Stale units arguments removed from live_86 / live_88 / live_811.
 
 ## 0.35.0 - 2026-12-08

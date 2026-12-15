@@ -183,6 +183,19 @@ class ResultsP(Params):
     base_reaction_point: list[float] | None = Field(default=None, min_length=3, max_length=3, description=(
         "base_reactions: [x, y, z] the moments are taken about (default: the program's setting, usually the "
         "origin); worked out from the totals, the program's setting is not changed"))
+    modes: list[int] | None = Field(default=None, min_length=2, max_length=2, description=(
+        "mode_shapes / modal results: [first, last] mode to output (default all modes); the program's setting is "
+        "put back afterwards"))
+    buckling_modes: list[int] | None = Field(default=None, min_length=2, max_length=2, description=(
+        "buckling_factors and buckling results: [first, last] buckling mode (default all)"))
+    psd_output: Literal["rms", "sqrt_psd"] | None = Field(default=None, description=(
+        "[[S:power-spectral-density cases: rms | sqrt_psd (default: the model's setting)]]"))
+    steady_state_output: Literal["envelopes", "at_frequencies"] | None = Field(default=None, description=(
+        "[[S:steady-state cases: envelopes | at_frequencies (default: the model's setting)]]"))
+    steady_state_phase: Literal["in_and_out_of_phase", "magnitude", "all"] | None = Field(default=None, description=(
+        "[[S:steady-state cases: in_and_out_of_phase | magnitude | all]]"))
+    section_cuts: list[str] | None = Field(default=None, max_length=500, description=(
+        "[[S:section_cuts: only these section cuts are output (default all)]]"))
     max_rows: int = Field(default=50, ge=1, le=2000, description="rows returned, default 50; statistics cover all")
     export: Literal["auto", "csv", "xlsx", "json", "none"] = Field(default="auto", description=(
         "write all rows to the output folder: auto (default) = CSV when the rows are cut | csv | xlsx | json | none"))
@@ -199,6 +212,8 @@ class _OutputSetup:
         self.saved_cases: dict[str, bool] = {}
         self.saved_combos: dict[str, bool] = {}
         self.saved_opts: dict[str, int] = {}
+        self.saved_extra: list[tuple[str, list[Any] | None]] = []
+        self.saved_cuts: dict[str, bool] = {}
         self.changed = False
 
     def __enter__(self) -> "_OutputSetup":
@@ -223,11 +238,64 @@ class _OutputSetup:
         for opt in self.saved_opts:
             api_call(f"Results.Setup.SetOption{opt}", getattr(s, f"SetOption{opt}"), STEP[step])
 
+    def options(self, p: Any) -> list[str]:
+        """Output options beyond cases and steps (modes, buckling modes, PSD, steady state, section cuts): saved,
+        set, and put back on exit. Answers what was set."""
+        s, done = self.setup, []
+        self.changed = True
+        if getattr(p, "modes", None):
+            self.saved_extra.append(("ModeShape", _quiet("GetOptionModeShape", s.GetOptionModeShape)))
+            api_call("Results.Setup.SetOptionModeShape", s.SetOptionModeShape, int(p.modes[0]), int(p.modes[1]), False)
+            done.append(f"modes {p.modes[0]}-{p.modes[1]}")
+        if getattr(p, "buckling_modes", None):
+            self.saved_extra.append(("BucklingMode", _quiet("GetOptionBucklingMode", s.GetOptionBucklingMode)))
+            api_call("Results.Setup.SetOptionBucklingMode", s.SetOptionBucklingMode, int(p.buckling_modes[0]),
+                     int(p.buckling_modes[1]), False)
+            done.append(f"buckling modes {p.buckling_modes[0]}-{p.buckling_modes[1]}")
+        if getattr(p, "psd_output", None):
+            self.saved_extra.append(("PSD", _quiet("GetOptionPSD", s.GetOptionPSD)))
+            api_call("Results.Setup.SetOptionPSD", s.SetOptionPSD, {"rms": 1, "sqrt_psd": 2}[p.psd_output])
+            done.append(f"PSD {p.psd_output}")
+        if getattr(p, "steady_state_output", None) or getattr(p, "steady_state_phase", None):
+            old = _quiet("GetOptionSteadyState", s.GetOptionSteadyState)
+            self.saved_extra.append(("SteadyState", old))
+            v = {"envelopes": 1, "at_frequencies": 2}.get(p.steady_state_output or "", int(old[0]) if old else 1)
+            o = {"in_and_out_of_phase": 1, "magnitude": 2, "all": 3}.get(p.steady_state_phase or "",
+                                                                          int(old[1]) if old else 1)
+            api_call("Results.Setup.SetOptionSteadyState", s.SetOptionSteadyState, v, o)
+            done.append(f"steady state {v}/{o}")
+        if getattr(p, "section_cuts", None):
+            cuts = bridge.name_list(self.sap, "SectCut")
+            missing = [c for c in p.section_cuts if c not in cuts]
+            if missing:
+                raise CSIValidationError(f"Section cuts not defined: {missing[:20]}", hint=f"Defined: {cuts[:30]}")
+            self.saved_cuts = {c: bool((_quiet("GetSectionCutSelectedForOutput", s.GetSectionCutSelectedForOutput, c)
+                                        or [True])[0]) for c in cuts}
+            api_call("Results.Setup.SelectAllSectionCutsForOutput", s.SelectAllSectionCutsForOutput, False)
+            for c in p.section_cuts:
+                api_call("Results.Setup.SetSectionCutSelectedForOutput", s.SetSectionCutSelectedForOutput, c, True)
+            done.append(f"section cuts {len(p.section_cuts)}")
+        return done
+
     def __exit__(self, *exc: Any) -> None:
         s = self.setup
         if not self.changed:
             return
         failures = []
+        for opt, old in self.saved_extra:
+            if old is None:
+                continue
+            if opt in ("ModeShape", "BucklingMode"):
+                args: tuple = (int(old[0]), int(old[1]), bool(old[2]))
+            elif opt == "PSD":
+                args = (int(old[0]),)
+            else:
+                args = (int(old[0]), int(old[1]))
+            if _quiet(f"Results.Setup.SetOption{opt}", getattr(s, f"SetOption{opt}"), *args) is None:
+                failures.append(opt)
+        for c, sel in self.saved_cuts.items():
+            if _quiet("SetSectionCutSelectedForOutput", s.SetSectionCutSelectedForOutput, c, sel) is None:
+                failures.append(c)
         cleared = _quiet("Restore result selection", s.DeselectAllCasesAndCombosForOutput) is not None
         for setter, saved in ((s.SetCaseSelectedForOutput, self.saved_cases),
                               (s.SetComboSelectedForOutput, self.saved_combos)):
@@ -286,13 +354,19 @@ def _call(sap: Any, method: str, per_object: bool | str, cols: list[str], name: 
 
 
 def read_results(sap: Any, software: str, rt: str, cases: list[str], combos: list[str], step: str,
-                 names: list[str] | None, group: str | None):
+                 names: list[str] | None, group: str | None, options: Any = None):
     import pandas as pd
     method, per_object, cols, progs, _ = RESULTS[rt]
     if LETTER[software] not in progs:
         raise CSIValidationError(f"{rt} is not available in {software}.")
     with _OutputSetup(sap) as out:
         out.select(cases, combos, step)
+        trim = False
+        if options is not None:
+            out.options(options)
+            # measured, SAP2000 27: with a mode range set, ModeShape still answers NumberResults for every mode and
+            # leaves the other rows empty (no joint): drop them
+            trim = bool(getattr(options, "modes", None) or getattr(options, "buckling_modes", None))
         rows: list[list[Any]] = []
         if per_object == "name":                  # generalized displacements: one call per definition, by name
             for n in dict.fromkeys(names or bridge.name_list(sap, "GDispl")):
@@ -312,6 +386,8 @@ def read_results(sap: Any, software: str, rt: str, cases: list[str], combos: lis
             rows = _call(sap, method, True, cols, group or _all_group(sap), ITEM_GROUP)
         else:
             rows = _call(sap, method, False, cols)
+        if trim:
+            rows = [r for r in rows if str(r[0] if r else "").strip() not in ("", "None")]
     df = pd.DataFrame(rows, columns=[c for c in cols if not c.startswith("~")])
     for c in df.columns:
         if c in NUMERIC_IDS or c not in TEXT_COLUMNS:
@@ -342,8 +418,10 @@ def _governing(df, comps: list[str], where: list[str]) -> dict[str, Any]:
         "solid stresses / strains / joint forces]], absolute displacements, layered shell stresses, panel "
         "zone forces / deformations, section cuts in design convention, modal load participation. All objects in one call (or named objects / "
         "a group); governing max / min with location, optional envelope per object; long results to CSV / XLSX. "
+        "Output options: mode / buckling mode range[[S:, PSD and steady-state output, section cuts]]. "
         "The user's output selection is put back.", "Results", "read", ResultsP, long_running=True,
-        options={"result_type": {k: v[3] for k, v in RESULTS.items() if v[3] != "ESF"}})
+        options={"result_type": {k: v[3] for k, v in RESULTS.items() if v[3] != "ESF"}},
+        fields={"psd_output": "S", "steady_state_output": "S", "steady_state_phase": "S", "section_cuts": "S"})
 def get_results(p: ResultsP) -> dict[str, Any]:
     import pandas as pd
     sap = bridge.sap_model(p.software)
@@ -360,7 +438,10 @@ def get_results(p: ResultsP) -> dict[str, Any]:
     if p.base_reaction_point is not None and p.result_type not in ("base_reactions", "base_reactions_centroid"):
         raise TableError("base_reaction_point applies to result_type base_reactions / base_reactions_centroid.")
     with bridge.units_scope(sap, p.units):
-        df = read_results(sap, p.software, p.result_type, cases, combos, p.step_option, p.names, p.group)
+        if p.software != "SAP2000" and (p.psd_output or p.steady_state_output or p.steady_state_phase
+                                        or p.section_cuts):
+            raise CSIValidationError("psd_output, steady_state_* and section_cuts are SAP2000 output options.")
+        df = read_results(sap, p.software, p.result_type, cases, combos, p.step_option, p.names, p.group, p)
         if p.base_reaction_point is not None and not df.empty:
             # 8.22: moments about the designer's point from the totals: M_P = M_G + (G - P) x F, G = the program's
             # reference point (Results.Setup.GetOptionBaseReactLoc). ETABS / SAFE ignore SetOptionBaseReactLoc for

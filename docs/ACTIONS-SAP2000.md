@@ -30,6 +30,14 @@ Materials, frame sections, area / slab sections, load patterns (with type), load
 |---|---|---|---|
 | `max_items` |  | `200` | per list, default 200 |
 
+### `get_project_info`
+
+Project information, user comment, merge tolerance. Items: company, client, project, engineer, revision ...; the present coordinate system.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+
 ### `call_api_read`
 
 Read-only raw CSI API call: any Get* / Count* method of any SapModel interface that no other action covers, or (without `method`) the list of an interface's readable methods with their parameters and sub-interfaces. Set / Add / Delete / Run and file-writing methods cannot be reached; nothing in the model changes. Answers the return code (0 = success) and the outputs by name; arrays longer than max_items are cut and their length given. Use the typed table actions for table data.
@@ -202,7 +210,7 @@ Headline results: governing cases, peak values and where they occur. base_reacti
 
 ### `get_results`
 
-Typed analysis results through the program's results API for chosen cases / combinations: joint displacements / reactions, frame forces at stations, frame joint forces, shell forces / stresses, mode shapes, base reactions, modal periods / mass ratios / participation factors, buckling factors, section cuts, link forces / deformations, joint velocities / accelerations (relative or absolute), shell joint forces, assembled joint mass, generalized displacements, solid stresses / strains / joint forces, absolute displacements, layered shell stresses, panel zone forces / deformations, section cuts in design convention, modal load participation. All objects in one call (or named objects / a group); governing max / min with location, optional envelope per object; long results to CSV / XLSX. The user's output selection is put back.
+Typed analysis results through the program's results API for chosen cases / combinations: joint displacements / reactions, frame forces at stations, frame joint forces, shell forces / stresses, mode shapes, base reactions, modal periods / mass ratios / participation factors, buckling factors, section cuts, link forces / deformations, joint velocities / accelerations (relative or absolute), shell joint forces, assembled joint mass, generalized displacements, solid stresses / strains / joint forces, absolute displacements, layered shell stresses, panel zone forces / deformations, section cuts in design convention, modal load participation. All objects in one call (or named objects / a group); governing max / min with location, optional envelope per object; long results to CSV / XLSX. Output options: mode / buckling mode range, PSD and steady-state output, section cuts. The user's output selection is put back.
 
 | parameter | required | default | description |
 |---|---|---|---|
@@ -214,6 +222,12 @@ Typed analysis results through the program's results API for chosen cases / comb
 | `envelope_by_object` |  | `False` | also give max / min of each component per object over the selected cases, steps and stations |
 | `component` |  | `None` | sort the returned rows by \|this component\|, e.g. M3 |
 | `base_reaction_point` |  | `None` | base_reactions: [x, y, z] the moments are taken about (default: the program's setting, usually the origin); worked out from the totals, the program's setting is not changed |
+| `modes` |  | `None` | mode_shapes / modal results: [first, last] mode to output (default all modes); the program's setting is put back afterwards |
+| `buckling_modes` |  | `None` | buckling_factors and buckling results: [first, last] buckling mode (default all) |
+| `psd_output` |  | `None` | power-spectral-density cases: rms \| sqrt_psd (default: the model's setting) (one of: rms, sqrt_psd) |
+| `steady_state_output` |  | `None` | steady-state cases: envelopes \| at_frequencies (default: the model's setting) (one of: envelopes, at_frequencies) |
+| `steady_state_phase` |  | `None` | steady-state cases: in_and_out_of_phase \| magnitude \| all (one of: in_and_out_of_phase, magnitude, all) |
+| `section_cuts` |  | `None` | section_cuts: only these section cuts are output (default all) |
 | `max_rows` |  | `50` | rows returned, default 50; statistics cover all |
 | `export` |  | `auto` | write all rows to the output folder: auto (default) = CSV when the rows are cut \| csv \| xlsx \| json \| none (one of: auto, csv, xlsx, json, none) |
 | `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
@@ -267,6 +281,19 @@ Design results per member from the program's design (run_design first): steel D/
 | `tables` |  | `False` | also list the program's design result tables available now |
 | `export` |  | `none` | write the full results to a file (one of: none, csv, xlsx) |
 | `max_rows` |  | `200` | rows returned per list |
+
+### `get_design_details`
+
+Design details beyond the summary. The steel design detail tables per member (PMM details, shear details ... any numbered table of the code, value or text fields) and whether design combinations are auto-generated per design kind.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `what` | yes |  | steel_detail: steel design detail table values per member (e.g. PMM details, shear details) \| auto_combinations: whether each design kind auto-generates its code combinations (one of: steel_detail, auto_combinations) |
+| `names` |  | `None` | frames (steel_detail / seismic_framing); default all |
+| `group` |  | `None` | steel_detail / seismic_framing: a group instead of names |
+| `table` |  | `2` | steel_detail: the 'Steel Design <n> - ...' table number of the code (2 = PMM details, 3 = shear details ... as the program's design tables list them) |
+| `fields` |  | `None` | steel_detail: field names of that table (default all of its fields) |
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
 
 ### `get_design_forces`
 
@@ -390,12 +417,22 @@ Change the program's present (display) units and confirm. The other actions set 
 
 ### `new_model`
 
-Start a new blank model in the running program (model units = `units`) and save it to file_path. The open model is closed without saving, so this needs discard_open_model: true when a model is open - ask the user first.
+Start a new blankor template (2-D / 3-D frame, beam, wall, solid block) model in the running program (model units = `units`) and save it to file_path. The open model is closed without saving, so this needs discard_open_model: true when a model is open - ask the user first.
 
 | parameter | required | default | description |
 |---|---|---|---|
 | `file_path` | yes |  | where the new model is saved right away (.sdb / .edb / .fdb) |
-| `kind` |  | `blank` | blank: no objects (one of: blank) |
+| `kind` |  | `blank` | blank: no objects\| frame_2d: plane frame template (template: portal / concentric_braced / eccentric_braced) \| frame_3d: space frame template (template: open / perimeter / beam_slab / flat_plate) \| beam: continuous beam (spans x span_length) \| wall: shell wall (divisions x / z) \| solid_block: solid block (one of: blank, frame_2d, frame_3d, beam, wall, solid_block) |
+| `template` |  | `None` | frame_2d: portal (default) \| concentric_braced \| eccentric_braced; frame_3d: open (default) \| perimeter \| beam_slab \| flat_plate (one of: portal, concentric_braced, eccentric_braced, open, perimeter, beam_slab, flat_plate) |
+| `bays_x` |  | `1` | frame_2d / frame_3d: bays along X; beam: spans |
+| `bays_y` |  | `1` | frame_3d: bays along Y |
+| `restraint` |  | `True` | templates: supports at the base (or beam ends) |
+| `beam_section` |  | `Default` | templates: beam section (must exist; Default) |
+| `column_section` |  | `Default` | templates: column section (Default) |
+| `brace_section` |  | `Default` | frame_2d braced: brace section (Default) |
+| `area_section` |  | `Default` | frame_3d slabs / wall: shell section (Default) |
+| `divisions` |  | `None` | frame_3d slab divisions [x, y] (default [4, 4]); wall [x, z] (default [4, 4]); solid_block [x, y, z] (default [5, 8, 10]) |
+| `size` |  | `None` | wall: [division width x, division height z] (default [spacing_x, story_height]); solid_block: [x width, y width, height] |
 | `stories` |  | `1` | grid_only: number of stories |
 | `story_height` |  | `3.0` | grid_only: typical story height (length units) |
 | `bottom_story_height` |  | `None` | grid_only: default story_height |
@@ -407,6 +444,22 @@ Start a new blank model in the running program (model units = `units`) and save 
 | `discard_open_model` |  | `False` | true only after the user agreed: the model open in the program now is closed without saving |
 | `overwrite` |  | `False` | replace file_path if it exists |
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+
+### `set_project_info`
+
+Set project information, user comment and merge tolerance. Items: company, client, project, engineer, checker, revision ...; add to the user comment log, set the present coordinate system - QA traceability inside the model. Answers with the information read back.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `items` |  | `None` | project information {item: text}; the programs' items are 'Company Name', 'Client Name', 'Project Name', 'Project Number', 'Model Name', 'Model Description', 'Revision Number', 'Frame Type', 'Engineer', 'Checker', 'Supervisor', 'Issue Code', 'Design Code' (other items are refused by the program - measured) |
+| `user_comment` |  | `None` | text added to the model's user comments / log (Edit > ... Comments and Log) |
+| `replace_comment` |  | `False` | user_comment replaces the log instead of adding |
+| `merge_tolerance` |  | `None` | auto-merge tolerance (length units) |
+| `coordinate_system` |  | `None` | present coordinate system (defined) |
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
 
 ### `define_grid_system`
 
@@ -858,6 +911,52 @@ Change an existing load case in place, keeping what is not named: scale factors 
 | `initial_case` |  | `None` | nonlinear static: start from the end of this nonlinear case ('' = zero initial conditions) |
 | `design_type` |  | `None` | the load type design uses for the case: dead \| superdead \| live \| reducelive \| quake \| wind \| snow \| other \| move \| temperature \| rooflive \| notional \| patternlive \| prestressfinal \| prestresstransfer \| program_default (one of: dead, superdead, live, reducelive, quake, wind, snow, other, move, temperature, rooflive, notional, patternlive, prestressfinal, prestresstransfer) |
 | `new_name` |  | `None` | rename the case |
+
+### `manage_definitions`
+
+Rename or delete named definitions (sections, patterns, cases, groups ...). Kinds: materials, frame / area sections, springs, links, tendons, cables, solids, rebar sizes, load patterns, load cases, combinations, groups, functions, generalized displacements, constraints, coordinate systems, mass sources, joint patterns, named modifier / release sets. Delete checks the references first (members using a section, sections using a material, cases using a pattern, combinations using a case) and refuses what is in use. Also: clear a group, set the default mass source, convert a function to user. Answers with the names before and after.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `kind` | yes |  | material \| frame_section \| area_section \| link_property \| tendon_section \| cable_section \| solid_property \| rebar_size \| point_spring \| line_spring \| area_spring \| load_pattern \| load_case \| combination \| group \| function \| generalized_displacement \| constraint \| diaphragm \| pier_label \| spandrel_label \| grid_system \| coordinate_system \| mass_source \| joint_pattern \| frame_modifier_set \| area_modifier_set \| cable_modifier_set \| frame_release_set (one of: material, frame_section, area_section, link_property, tendon_section, cable_section, solid_property, rebar_size, load_pattern, load_case, combination, group, function, generalized_displacement, constraint, coordinate_system, mass_source, joint_pattern, frame_modifier_set, area_modifier_set, cable_modifier_set, frame_release_set) |
+| `operation` | yes |  | rename (name -> new_name; references follow) \| delete (names; refused while in use) \| clear (group: empty it, objects stay) \| set_default (mass source) \| convert_to_user (function: from a code / file function to a user table) (one of: rename, delete, clear, set_default, convert_to_user) |
+| `name` |  | `None` | rename / clear / set_default / convert_to_user: the definition |
+| `new_name` |  | `None` | rename: the new name |
+| `names` |  | `None` | delete: definitions |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+
+### `modify_combination`
+
+Change a load combination in place. Set or add item factors, remove items, change its type (linear add, envelope, absolute add, SRSS, range add), its note and its name. Answers with the combination before and after.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `name` | yes |  | an existing combination |
+| `factors` |  | `None` | {case or combination: factor} to set (an item not in the combination is added); from the user |
+| `remove` |  | `None` | items to take out |
+| `type` |  | `None` | change the type: linear_add \| envelope \| absolute_add \| srss \| range_add (one of: linear_add, envelope, absolute_add, srss, range_add) |
+| `note` |  | `None` | the combination's note |
+| `new_name` |  | `None` | rename |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+
+### `add_quick_material`
+
+Add a code-grade material in one call. The program's own values (ASTM, GB, IS, EN grades: A992Fy50, S355, C30, M25, A615Gr60, HRB400, A416Gr270 ...). Answers with the material read back.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `type` | yes |  | steel \| concrete \| rebar \| tendon \| aluminum \| cold_formed (one of: steel, concrete, rebar, tendon, aluminum, cold_formed) |
+| `grade` |  | `None` | the code grade: steel A36, A53GrB, A500GrB42, A500GrB46, A572Gr50, A913Gr50, A992Fy50, Q235, Q355, Fe250, Fe345, S235, S275, S355, S450; concrete 3000Psi, 4000Psi, 5000Psi, 6000Psi, 3000PsiLW, 4000PsiLW, 5000PsiLW, 6000PsiLW, C20, C30, C40, M15, M20, M25, M30; rebar A615Gr40, A615Gr60, A615Gr75, A706, HPB235, HRB335, HRB400, Mild250, HYSD415, HYSD500, HYSD550; tendon A416Gr250, A416Gr270 |
+| `code` |  | `None` | the program's grade number instead of grade (aluminum / cold-formed, or grades beyond the list) |
+| `name` |  | `None` | material name (default: the program's grade name) |
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
 
 ### `set_frame_rebar`
 
@@ -2124,6 +2223,31 @@ Apply chosen fixes for check_model's findings: merge duplicate joints, delete fr
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
 | `fixes` | yes |  | merge_duplicate_joints (SAP2000: the program's merge; ETABS / SAFE: frames reconnected to the joint kept) \| delete_free_joints (only joints with no restraint, spring or load) \| delete_zero_length_frames \| delete_duplicate_frames / delete_duplicate_areas (the later copy, only when it has the same section / property) \| delete_degenerate_areas \| split_frames_at_junctions (frames divided where joints lie on them or other frames cross them, so they connect) \| edge_constraints (areas with joints on their edges get an edge constraint) (one of: merge_duplicate_joints, delete_free_joints, delete_zero_length_frames, delete_duplicate_frames, delete_duplicate_areas, delete_degenerate_areas, split_frames_at_junctions, edge_constraints) |
 | `tolerance` |  | `None` | as check_model (length units) |
+
+### `set_imperfections`
+
+Geometric imperfections: shift the geometry by a scaled mode / case. Moves the undeformed geometry by a mode / buckling shape scaled to a maximum displacement (e.g. H / 500) or by a case's displacements x a factor; reset puts the original geometry back. Needs the case's results (run the analysis first; no unlock is needed); the program clears the analysis results with the change. Answers with the largest joint shift.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `method` | yes |  | mode_shape: a mode (modal or buckling case) scaled so its largest displacement in `direction` is max_displacement \| scaled_case: the displacements of a static case x scale_factor \| reset: back to the original geometry (one of: mode_shape, scaled_case, reset) |
+| `case` |  | `None` | mode_shape: a modal / buckling case; scaled_case: a static case (both need results: run the analysis first) |
+| `mode` |  | `1` | mode_shape: the mode number |
+| `max_displacement` |  | `None` | mode_shape: the largest displacement after scaling (length units), from the user / the code, e.g. H / 500 (AISC 360 App. 1.2) or the EN 1993-1-1 eq. 5.10 amplitude |
+| `direction` |  | `x` | mode_shape: x \| y \| z \| resultant (one of: x, y, z, resultant) |
+| `scale_factor` |  | `None` | scaled_case: factor on the displacements |
+| `stage` |  | `-1` | scaled_case, staged construction: stage number (-1 = last run) |
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+
+### `create_analysis_model`
+
+Build the analysis model (mesh) without running. To check the mesh or read analysis elements before a long run. Needs a saved model. Answers with the analysis element counts.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 
 ### `set_solver_options`
 

@@ -83,9 +83,30 @@ EXAMPLE: dict[str, Any] = {
 class NewModelP(Params):
     software: Software = SOFTWARE
     file_path: str = Field(description="where the new model is saved right away (.sdb / .edb / .fdb)")
-    kind: Literal["blank", "grid_only"] = Field(default="blank", description=(
-        "blank: no objects[[EF: | grid_only: stories and grid lines (SAFE draws new areas only in such a model, "
-        "at its base)]]"))
+    kind: Literal["blank", "grid_only", "steel_deck", "frame_2d", "frame_3d", "beam", "wall", "solid_block"] = Field(
+        default="blank", description=(
+            "blank: no objects[[EF: | grid_only: stories and grid lines (SAFE draws new areas only in such a model, "
+            "at its base) | steel_deck: the program's steel-deck building template (beams, columns and deck on the "
+            "grid)]][[S: | frame_2d: plane frame template (template: portal / concentric_braced / eccentric_braced) | "
+            "frame_3d: space frame template (template: open / perimeter / beam_slab / flat_plate) | beam: continuous "
+            "beam (spans x span_length) | wall: shell wall (divisions x / z) | solid_block: solid block]]"))
+    template: Literal["portal", "concentric_braced", "eccentric_braced", "open", "perimeter", "beam_slab",
+                      "flat_plate"] | None = Field(default=None, description=(
+        "frame_2d: portal (default) | concentric_braced | eccentric_braced; frame_3d: open (default) | perimeter | "
+        "beam_slab | flat_plate"))
+    bays_x: int = Field(default=1, ge=1, le=200, description="frame_2d / frame_3d: bays along X; beam: spans")
+    bays_y: int = Field(default=1, ge=1, le=200, description="frame_3d: bays along Y")
+    restraint: bool = Field(default=True, description="templates: supports at the base (or beam ends)")
+    beam_section: str = Field(default="Default", description="templates: beam section (must exist; Default)")
+    column_section: str = Field(default="Default", description="templates: column section (Default)")
+    brace_section: str = Field(default="Default", description="frame_2d braced: brace section (Default)")
+    area_section: str = Field(default="Default", description="frame_3d slabs / wall: shell section (Default)")
+    divisions: list[int] | None = Field(default=None, min_length=2, max_length=3, description=(
+        "frame_3d slab divisions [x, y] (default [4, 4]); wall [x, z] (default [4, 4]); solid_block [x, y, z] "
+        "(default [5, 8, 10])"))
+    size: list[float] | None = Field(default=None, min_length=2, max_length=3, description=(
+        "wall: [division width x, division height z] (default [spacing_x, story_height]); solid_block: [x width, "
+        "y width, height]"))
     stories: int = Field(default=1, ge=1, le=200, description="grid_only: number of stories")
     story_height: float = Field(default=3.0, gt=0, description="grid_only: typical story height (length units)")
     bottom_story_height: float | None = Field(default=None, gt=0, description="grid_only: default story_height")
@@ -103,10 +124,11 @@ class NewModelP(Params):
 EXT = {"SAP2000": ".sdb", "ETABS": ".edb", "SAFE": ".fdb"}
 
 
-@action("new_model", "Start a new blank[[EF: or grid-only]] model in the running program (model units = `units`) "
+@action("new_model", "Start a new blank[[EF:, grid-only or steel-deck template]][[S: or template (2-D / 3-D frame, beam, wall, solid block)]] model in the running program (model units = `units`) "
         "and save it to file_path. The open model is closed without saving, so this needs discard_open_model: true "
         "when a model is open - ask the user first.", "Model", "edit", NewModelP,
-        options={"kind": {"grid_only": "EF"}})
+        options={"kind": {"grid_only": "EF", "steel_deck": "EF", "frame_2d": "S", "frame_3d": "S", "beam": "S",
+                          "wall": "S", "solid_block": "S"}})
 def new_model(p: NewModelP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     # the same path rules as open / save: ~ and folder variables expanded, and made absolute here, so the file checked
@@ -122,9 +144,11 @@ def new_model(p: NewModelP) -> dict[str, Any]:
     n_obj = sum(len(_names(sap, c)) for c in ("PointObj", "FrameObj", "AreaObj"))
     plan = {"kind": p.kind, "file_path": str(path), "units": describe_units(p.units),
             "open_model": current or ("(unsaved, %d objects)" % n_obj if n_obj else None)}
-    if p.kind == "grid_only":
+    if p.kind in ("grid_only", "steel_deck"):
         plan.update(stories=p.stories, story_height=p.story_height, grid=[p.grid_lines_x, p.grid_lines_y],
                     spacing=[p.spacing_x, p.spacing_y])
+    elif p.kind != "blank":
+        plan["template"] = _template_args(p)[1]
     if not p.discard_open_model:
         # Zero points/frames/areas does not rule out unsaved definitions or other CSI objects.
         plan["open_model"] = plan["open_model"] or "(untitled model; contents may include definitions)"
@@ -136,12 +160,61 @@ def new_model(p: NewModelP) -> dict[str, Any]:
     api_call("InitializeNewModel", sap.InitializeNewModel, UNIT_PRESETS[p.units])
     if p.kind == "blank":
         api_call("File.NewBlank", sap.File.NewBlank)
-    else:
-        api_call("File.NewGridOnly", sap.File.NewGridOnly, p.stories, p.story_height,
+    elif p.kind in ("grid_only", "steel_deck"):
+        meth = "NewGridOnly" if p.kind == "grid_only" else "NewSteelDeck"
+        api_call(f"File.{meth}", getattr(sap.File, meth), p.stories, p.story_height,
                  p.bottom_story_height or p.story_height, p.grid_lines_x, p.grid_lines_y, p.spacing_x, p.spacing_y)
+    else:
+        meth, args = _template_args(p)
+        api_call(f"File.{meth}", getattr(sap.File, meth), *args.values())
     api_call("File.Save", sap.File.Save, str(path))
     _refresh_view(sap)
-    return {**plan, "created": True, "saved_as": bridge.model_filename(sap, p.software) or str(path)}
+    counts = {c: len(_names(sap, c)) for c in ("PointObj", "FrameObj", "AreaObj")}
+    if p.kind == "solid_block":
+        counts["SolidObj"] = len(_names(sap, "SolidObj"))
+    return {**plan, "created": True, "saved_as": bridge.model_filename(sap, p.software) or str(path),
+            "objects": counts}
+
+
+TEMPLATE_2D = {"portal": 0, "concentric_braced": 1, "eccentric_braced": 2}
+TEMPLATE_3D = {"open": 0, "perimeter": 1, "beam_slab": 2, "flat_plate": 3}
+
+
+def _template_args(p: NewModelP) -> tuple[str, dict[str, Any]]:
+    """SAP2000 File.New2DFrame / New3DFrame / NewBeam / NewWall / NewSolidBlock arguments, in order."""
+    if p.kind == "frame_2d":
+        t = p.template or "portal"
+        if t not in TEMPLATE_2D:
+            raise CSIValidationError(f"frame_2d template is one of {list(TEMPLATE_2D)}.")
+        return "New2DFrame", {"type": TEMPLATE_2D[t], "stories": p.stories, "story_height": p.story_height,
+                              "bays": p.bays_x, "bay_width": p.spacing_x, "restraint": p.restraint,
+                              "beam": p.beam_section, "column": p.column_section, "brace": p.brace_section}
+    if p.kind == "frame_3d":
+        t = p.template or "open"
+        if t not in TEMPLATE_3D:
+            raise CSIValidationError(f"frame_3d template is one of {list(TEMPLATE_3D)}.")
+        dx, dy = (p.divisions or [4, 4])[:2]
+        return "New3DFrame", {"type": TEMPLATE_3D[t], "stories": p.stories, "story_height": p.story_height,
+                              "bays_x": p.bays_x, "bay_width_x": p.spacing_x, "bays_y": p.bays_y,
+                              "bay_width_y": p.spacing_y, "restraint": p.restraint, "beam": p.beam_section,
+                              "column": p.column_section, "area": p.area_section, "divisions_x": dx,
+                              "divisions_y": dy}
+    if p.kind == "beam":
+        return "NewBeam", {"spans": p.bays_x, "span_length": p.spacing_x, "restraint": p.restraint,
+                           "beam": p.beam_section}
+    if p.kind == "wall":
+        nx, nz = (p.divisions or [4, 4])[:2]
+        wx, wz = (p.size or [p.spacing_x, p.story_height])[:2]
+        return "NewWall", {"divisions_x": nx, "width_x": wx, "divisions_z": nz, "width_z": wz,
+                           "restraint": p.restraint, "area": p.area_section}
+    if p.kind == "solid_block":
+        nx, ny, nz = (p.divisions or [5, 8, 10]) + [10] * (3 - len(p.divisions or [5, 8, 10]))
+        if not p.size or len(p.size) != 3:
+            raise CSIValidationError("solid_block needs size [x width, y width, height].")
+        return "NewSolidBlock", {"x_width": p.size[0], "y_width": p.size[1], "height": p.size[2],
+                                 "restraint": p.restraint, "solid": "Default", "divisions_x": nx,
+                                 "divisions_y": ny, "divisions_z": nz}
+    raise CSIValidationError(f"Unknown kind {p.kind}.")
 
 
 # --------------------------------------------------------------------------- spec reading
@@ -536,31 +609,33 @@ def build_model_from_spec(p: SpecP) -> dict[str, Any]:
         snap = _take_snapshot(p.software, sap, "before_build_from_spec")
     before = _counts(sap)
     done: list[dict[str, Any]] = []
-    for i, (key, name, prm) in enumerate(plan):
-        act = ACTIONS[name]
-        try:
-            res = act.execute(act.params.model_validate(prm))
-        except Exception as exc:  # noqa: BLE001 - stop, and say exactly where
-            raise ActionFailed({**head, "completed": False, "failed_step": {"index": i, "section": key, "action": name,
-                                                                 "params": _short(prm),
-                                                                 "error": f"{type(exc).__name__}: {exc}",
-                                                                 **({"hint": exc.hint} if getattr(exc, "hint", None)
-                                                                    else {})},
-                    "steps_done": len(done), "done": done[-30:], "counts_before": before, "counts_now": _counts(sap),
-                    **({"snapshot": snap} if snap else {}),
-                    "note": "Earlier steps and part of the failed step may remain. Inspect the model before retrying."}) from exc
-        if key in ("points", "frames", "areas"):
-            want = [x.get("name") for x in prm[key]]
-            got = res.get("point_names", []) if key == "points" else [c["name"] for c in res.get("created", [])]
-            clash = [(w, g) for w, g in zip(want, got) if w and str(w) != str(g)]
-            if clash or len(want) != len(got):
-                raise ActionFailed({**head, "completed": False, "failed_step": {
-                    "index": i, "section": key, "action": name,
-                    "error": f"names not kept {clash[:10]}: an object already existed at that place, so the program "
-                             "reused it; later steps would refer to the wrong names"},
-                    "steps_done": len(done), "done": done[-30:], "counts_now": _counts(sap),
-                    **({"snapshot": snap} if snap else {})})
-        done.append({"section": key, "action": name, **_brief(res)})
+    from housekeeping import tree_suspended     # 0.36.0: ETABS / SAFE explorer tree paused during the build
+    with tree_suspended(sap, p.software):
+        for i, (key, name, prm) in enumerate(plan):
+            act = ACTIONS[name]
+            try:
+                res = act.execute(act.params.model_validate(prm))
+            except Exception as exc:  # noqa: BLE001 - stop, and say exactly where
+                raise ActionFailed({**head, "completed": False, "failed_step": {"index": i, "section": key, "action": name,
+                                                                     "params": _short(prm),
+                                                                     "error": f"{type(exc).__name__}: {exc}",
+                                                                     **({"hint": exc.hint} if getattr(exc, "hint", None)
+                                                                        else {})},
+                        "steps_done": len(done), "done": done[-30:], "counts_before": before, "counts_now": _counts(sap),
+                        **({"snapshot": snap} if snap else {}),
+                        "note": "Earlier steps and part of the failed step may remain. Inspect the model before retrying."}) from exc
+            if key in ("points", "frames", "areas"):
+                want = [x.get("name") for x in prm[key]]
+                got = res.get("point_names", []) if key == "points" else [c["name"] for c in res.get("created", [])]
+                clash = [(w, g) for w, g in zip(want, got) if w and str(w) != str(g)]
+                if clash or len(want) != len(got):
+                    raise ActionFailed({**head, "completed": False, "failed_step": {
+                        "index": i, "section": key, "action": name,
+                        "error": f"names not kept {clash[:10]}: an object already existed at that place, so the program "
+                                 "reused it; later steps would refer to the wrong names"},
+                        "steps_done": len(done), "done": done[-30:], "counts_now": _counts(sap),
+                        **({"snapshot": snap} if snap else {})})
+            done.append({"section": key, "action": name, **_brief(res)})
     saved = None
     if save or nm is not None:
         saved = bridge.save_model(p.software, save, overwrite=True)     # save_as was checked before the build
