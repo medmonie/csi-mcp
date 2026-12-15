@@ -46,6 +46,7 @@ WHAT: dict[str, dict[str, str]] = {
     "delete_fireproofing": {"frame": "S"},
     "delete_pdelta_force": {"frame": "S"},
     "frequency_dependent_property": {"link": "S"},
+    "loaded_group": {"tendon": "S"},       # coverage plan phase 4 (G11): TendonObj.SetLoadedGroup
 }
 DIRS = {"+X": 1, "-X": -1, "+Y": 2, "-Y": -2, "+Z": 3, "-Z": -3, "+CR": 4, "-CR": -4, "+CA": 5, "-CA": -5,
         "+CZ": 6, "-CZ": -6, "+SR": 7, "-SR": -7, "+SA": 8, "-SA": -8, "+SB": 9, "-SB": -9}
@@ -78,7 +79,8 @@ class ObjectExtrasP(_EditP):
         "group (add to or remove from a group) | [[S:material_temperature (frames / areas / cables / solids / "
         "tendons) | ]]special_point | mass_by_volume | mass_by_weight (points)[[S: | merge_number | "
         "pressure_pattern | delete_pattern_value (points) | curved | straight | delete_fireproofing | "
-        "delete_pdelta_force (frames) | frequency_dependent_property (links)]]"))
+        "delete_pdelta_force (frames) | frequency_dependent_property (links) | loaded_group (tendons: the group "
+        "of objects the tendon loads)]]"))
     names: list[str] | None = Field(default=None, max_length=MAX, description="object names")
     group: str | None = Field(default=None, description="or a group of objects to assign to")
     active: bool = Field(default=True, description="advanced_local_axes: false removes them")
@@ -89,7 +91,7 @@ class ObjectExtrasP(_EditP):
     local_axis: Literal[1, 2, 3] = Field(default=1, description="advanced_local_axes: the local axis the axis "
                                          "reference sets (1 for frames, links; 3 for areas, solids, points)")
     coordinate_system: str = Field(default="Global", description="coordinate system of directions and vectors")
-    group_name: str | None = Field(default=None, description="group: the group")
+    group_name: str | None = Field(default=None, description="group / loaded_group: the group")
     remove: bool = Field(default=False, description="group: remove from the group instead of adding")
     temperature: float | None = Field(default=None, description="material_temperature: the temperature")
     joint_pattern: str | None = Field(default=None, description=(
@@ -124,7 +126,7 @@ class ObjectExtrasP(_EditP):
             raise ValueError(f"{self.what} applies to {', '.join(WHAT[self.what])}")
         if not self.names and not self.group:
             raise ValueError("give names or group")
-        need = {"group": ["group_name"], "material_temperature": ["temperature"], "mass_by_volume": ["material", "mass"],
+        need = {"group": ["group_name"], "loaded_group": ["group_name"], "material_temperature": ["temperature"], "mass_by_volume": ["material", "mass"],
                 "mass_by_weight": ["mass"], "merge_number": ["merge_number"],
                 "pressure_pattern": ["joint_pattern", "zero_pressure_z", "unit_weight"],
                 "delete_pattern_value": ["joint_pattern"], "frequency_dependent_property": ["fd_property"]}
@@ -215,6 +217,8 @@ def _read(sap: Any, p: ObjectExtrasP, coll: str, n: str) -> Any:
         return {"count": int(g[0])} if g else None
     if w == "frequency_dependent_property":
         return _clean(_try(sap, "LinkObj.GetPropertyFD", n))
+    if w == "loaded_group":
+        return _clean(_try(sap, "TendonObj.GetLoadedGroup", n))
     return None
 
 
@@ -226,7 +230,7 @@ def _read(sap: Any, p: ObjectExtrasP, coll: str, n: str) -> Any:
         options={"object_type": {"cable": "S", "solid": "S"},
                  "what": {"material_temperature": "S", "merge_number": "S", "pressure_pattern": "S",
                           "delete_pattern_value": "S", "curved": "S", "straight": "S", "delete_fireproofing": "S",
-                          "delete_pdelta_force": "S", "frequency_dependent_property": "S"}})
+                          "delete_pdelta_force": "S", "frequency_dependent_property": "S", "loaded_group": "S"}})
 def assign_object_extras(p: ObjectExtrasP) -> dict[str, Any]:
     letter = LETTER[p.software]
     progs = WHAT[p.what][p.object_type]
@@ -236,7 +240,8 @@ def assign_object_extras(p: ObjectExtrasP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     coll = COLL[p.object_type]
     targets = _targets(sap, coll, p.names, p.group)
-    if p.what == "group" and not p.remove and p.group_name not in bridge.name_list(sap, "GroupDef"):
+    if (p.what == "loaded_group" or p.what == "group" and not p.remove) and \
+            p.group_name not in bridge.name_list(sap, "GroupDef"):
         raise CSIValidationError(f"Group '{p.group_name}' is not defined.", hint="Define it with set_group first.")
     plan = {"object_type": p.object_type, "what": p.what, "objects": p.group or (p.names or [])[:50],
             "units": describe_units(p.units)}
@@ -301,6 +306,8 @@ def assign_object_extras(p: ObjectExtrasP) -> dict[str, Any]:
                         api_call("FrameObj.DeletePDeltaForce", obj.DeletePDeltaForce, f, ITEM_OBJECT)
             elif w == "frequency_dependent_property":
                 api_call("LinkObj.SetPropertyFD", obj.SetPropertyFD, n, p.fd_property, it)
+            elif w == "loaded_group":
+                api_call("TendonObj.SetLoadedGroup", obj.SetLoadedGroup, n, p.group_name, it)
         shown = (p.names or [])[:20] if not p.group else _group_members(sap, p.group, _TYPE_CODE[p.object_type])[:20]
         back = {n: _read(sap, p, coll, n) for n in shown}
     return {**plan, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}

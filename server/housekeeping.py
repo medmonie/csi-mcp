@@ -86,6 +86,9 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "area_modifier_set": ("NamedAssign.ModifierArea", "S", ("rename", "delete")),
     "cable_modifier_set": ("NamedAssign.ModifierCable", "S", ("rename", "delete")),
     "frame_release_set": ("NamedAssign.ReleaseFrame", "S", ("rename", "delete")),
+    # coverage plan phase 4 (G23): NamedDisplay.ChangeName / Delete (named displays are made in the program; the
+    # API has no call to create one)
+    "named_display": ("NamedDisplay", "S", ("rename", "delete")),
 }
 LETTER = {"ETABS": "E", "SAP2000": "S", "SAFE": "F"}
 # measured / documented: SAP2000 and ETABS rename a combination only in SAP2000; LoadCases.ChangeName everywhere
@@ -174,7 +177,7 @@ class DefinitionsP(Params):
         "sections, springs, links, tendons[[S:, cables, solids, rebar sizes]], load patterns, load cases, "
         "combinations, groups, functions, generalized displacements, constraints[[EF:, diaphragms, grid systems]][[E:, "
         "pier / spandrel labels]][[S:, coordinate systems, mass sources, joint patterns, named modifier / release "
-        "sets]]. Delete checks the "
+        "sets, named displays]]. Delete checks the "
         "references first (members using a section, sections using a material, cases using a pattern, "
         "combinations using a case) and refuses what is in use. Also: [[S:clear a group, set the default mass "
         "source, ]]convert a function to user. Answers with the names before and after.", "Definitions", "edit",

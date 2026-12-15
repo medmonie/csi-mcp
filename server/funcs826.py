@@ -302,5 +302,30 @@ def define_special_function(p: SpecialFuncP) -> dict[str, Any]:
     if not pts:
         raise CSIReadBackError(f"Function '{p.name}' has no points after it was defined.",
                                hint="A file the program could not read gives no points: check the file layout.")
-    return {**plan, "read_back": {"points": pts, "number_of_points_shown": len(pts)},
-            "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
+    back: dict[str, Any] = {"points": pts, "number_of_points_shown": len(pts)}
+    if p.source == "file":
+        back["file_settings"] = _file_settings(sap, p.kind, p.name)
+    return {**plan, "read_back": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
+
+
+# coverage plan phase 4 (G23): how a file function reads its file, as the program keeps it (measured, SAP2000 27.1)
+FROM_FILE = {"response_spectrum": "Func.FuncRS.GetFromFile", "time_history": "Func.FuncTH.GetFromFile_1",
+             "power_spectral_density": "Func.FuncPSD.GetFromFile", "steady_state": "Func.FuncSS.GetFromFile"}
+FROM_FILE_OLD = "Func.FuncTH.GetFromFile"      # SAP2000 builds without the time step (_1)
+
+
+def _file_settings(sap: Any, kind: str, name: str) -> dict[str, Any] | None:
+    g = _try(sap, FROM_FILE.get(kind, ""), name) if kind in FROM_FILE else None
+    if g is None and kind == "time_history":
+        g = _try(sap, FROM_FILE_OLD, name)
+    if not g:
+        return None
+    if kind == "response_spectrum":
+        return {"file": str(g[0]), "header_lines": int(g[1]), "damping_ratio": float(g[2]), "value_type": int(g[3])}
+    out = {"file": str(g[0]), "header_lines": int(g[1]), "prefix_characters": int(g[2]),
+           "points_per_line": int(g[3]), "value_type": int(g[4]), "free_format": bool(g[5]), "fixed_width": int(g[6])}
+    if kind == "time_history" and len(g) > 7:
+        out["time_step"] = float(g[7])
+    elif len(g) > 7:
+        out["frequency_type_in_file"] = int(g[7])
+    return out

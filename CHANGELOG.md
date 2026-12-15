@@ -183,6 +183,23 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
     'CSIMDIForm.SAP2000Form.GUID' and DeleteLoad...WithGUID removes nothing); AutoSeastate.SetNone (answers 1 for
     every pattern type tried; offshore); bridge response named sets (need CSiBridge bridge objects);
     cOAPI.InternalExec (undocumented); cHelper.CreateObjectHost with a program path (CreateObjectProgIDHost is used).
+- Coverage plan phase 4 (gaps G11, G23, G24, G99; tests/live_cov4.py, all checks pass: SAP2000 9, ETABS and SAFE 3):
+  - delete_loads: frame / cable / link target forces, area rotate loads and tendon force-stress loads (SAP2000;
+    object types link and tendon added). assign_object_extras: loaded_group of tendons (TendonObj.SetLoadedGroup,
+    read back with GetLoadedGroup).
+  - define_special_function: a function from a file answers file_settings, the file and how it is read as the
+    program keeps them (FuncRS / FuncPSD / FuncSS GetFromFile, FuncTH GetFromFile_1).
+  - assign_coupled_springs: `coupled` per point (PointObj.IsSpringCoupled; it answers return code 1 with false for
+    an uncoupled spring, measured on SAP2000 27.1).
+  - manage_definitions: named displays (SAP2000) rename and delete (NamedDisplay.ChangeName / Delete); the API has
+    no call that makes one.
+  - select_objects: link_fd_property (SAP2000 SelectObj.PropertyLinkFD); the API has no list of these properties,
+    so an unknown name is reported from the program's return code.
+  - define_grid_system: cylindrical grid systems in ETABS 24 / SAFE 24 (r_lines by radius, t_lines by angle;
+    GridSys.SetGridSysCylindrical_1, read back with GetGridSysCylindrical_1).
+  - Left out: LoadPatterns.AutoSeismic.SetIBC2006 (a superseded code; set_auto_seismic offers ASCE 7-16),
+    NamedDisplay.SaveToFile (writes a program display file only SAP2000 reads), and the gated call_api_write of
+    the plan: the server keeps writing only through actions that check, snapshot and read back.
 
 ## 0.35.0 - 2026-12-08
 

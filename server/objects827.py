@@ -41,9 +41,18 @@ LOAD_DELETERS = {
              "temperature": ("DeleteLoadTemperature", "ESF"), "wind_pressure": ("DeleteLoadWindPressure", "ESF"),
              "gravity": ("DeleteLoadGravity", "S"), "strain": ("DeleteLoadStrain", "S"),
              "surface_pressure": ("DeleteLoadSurfacePressure", "S"), "pore_pressure": ("DeleteLoadPorePressure", "S")},
-    "cable": {"distributed": ("DeleteLoadDistributed", "S")},
+    "cable": {"distributed": ("DeleteLoadDistributed", "S"), "target_force": ("DeleteLoadTargetForce", "S")},
+    "link": {"target_force": ("DeleteLoadTargetForce", "S")},
+    "tendon": {"force_stress": ("DeleteLoadForceStress", "S")},
 }
-COLL = {"point": "PointObj", "frame": "FrameObj", "area": "AreaObj", "cable": "CableObj"}
+# coverage plan phase 4 (G11): frame / cable / link target forces, area rotate loads, tendon force-stress loads
+LOAD_DELETERS["frame"]["target_force"] = ("DeleteLoadTargetForce", "S")
+LOAD_DELETERS["area"]["rotate"] = ("DeleteLoadRotate", "S")
+_G11 = ("FrameObj.DeleteLoadTargetForce", "CableObj.DeleteLoadTargetForce", "LinkObj.DeleteLoadTargetForce",
+        "AreaObj.DeleteLoadRotate", "TendonObj.DeleteLoadForceStress")
+FULL = {tuple(x.split(".")): x for x in _G11}
+COLL = {"point": "PointObj", "frame": "FrameObj", "area": "AreaObj", "cable": "CableObj", "link": "LinkObj",
+        "tendon": "TendonObj"}
 LETTER = {"ETABS": "E", "SAP2000": "S", "SAFE": "F"}
 FRAME_STRAIN_DOF = {"axial": 1, "shear_2": 2, "shear_3": 3, "torsion": 4, "curvature_2": 5, "curvature_3": 6}
 
@@ -62,11 +71,13 @@ def _objects(sap: Any, coll: str, names: list[str] | None, group: str | None) ->
 
 
 class DeleteLoadsP(_EditNoUnitsP):
-    object_type: Literal["point", "frame", "area", "cable"] = Field(description="point | frame | area[[S: | cable]]")
+    object_type: Literal["point", "frame", "area", "cable", "link", "tendon"] = Field(description=(
+        "point | frame | area[[S: | cable | link | tendon]]"))
     load_types: list[str] = Field(min_length=1, max_length=8, description=(
         "point: force / displacement | frame: distributed / point / temperature[[S: / strain / deformation / "
-        "gravity]] | area: uniform / uniform_to_frame / temperature / wind_pressure[[S: / gravity / strain / "
-        "surface_pressure / pore_pressure]][[S: | cable: distributed]]"))
+        "gravity / target_force]] | area: uniform / uniform_to_frame / temperature / wind_pressure[[S: / gravity / "
+        "strain / surface_pressure / pore_pressure / rotate]][[S: | cable: distributed / target_force | link: "
+        "target_force | tendon: force_stress]]"))
     load_pattern: str = Field(description="the load pattern whose loads are removed")
     names: list[str] | None = Field(default=None, max_length=MAX, description="object names")
     group: str | None = Field(default=None, description="or a group")
@@ -100,7 +111,7 @@ class DeleteLoadsP(_EditNoUnitsP):
         "displacements, frame distributed / point / temperature loads, area uniform / uniform-to-frame / "
         "temperature / wind-pressure loads[[S: and strain, deformation, gravity, surface and pore pressure, cable "
         "loads]]. Answers with the calls made.", "Objects", "edit", DeleteLoadsP,
-        options={"object_type": {"cable": "S"}}, fields={"strain_components": "S"})
+        options={"object_type": {"cable": "S", "link": "S", "tendon": "S"}}, fields={"strain_components": "S"})
 def delete_loads(p: DeleteLoadsP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     letter = LETTER[p.software]
@@ -132,7 +143,7 @@ def delete_loads(p: DeleteLoadsP) -> dict[str, Any]:
                     api_call(f"{coll}.{meth}", f, n, p.load_pattern, int(comp), it)
                     calls += 1
             else:
-                api_call(f"{coll}.{meth}", f, n, p.load_pattern, it)
+                api_call(FULL.get((coll, meth), f"{coll}.{meth}"), f, n, p.load_pattern, it)
                 calls += 1
     _refresh_view(sap)
     return {**plan, "calls": calls, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
@@ -245,11 +256,15 @@ def assign_coupled_springs(p: CoupledP) -> dict[str, Any]:
         for n, it in targets:
             api_call("PointObj.SetSpringCoupled", sap.PointObj.SetSpringCoupled, n, list(k), it, p.local_axes,
                      p.replace)
-        back = {}
+        back, coupled = {}, {}
         for n in (p.points or [])[:20]:
             g = _try(sap, "PointObj.GetSpringCoupled", n, [0.0] * 21) or _try(sap, "PointObj.GetSpringCoupled", n)
             back[n] = [_r(v) for v in as_list(g[0])] if g else None
-    out = {**plan, "read_back_21": back, "model_was_unlocked": was_locked, **({"snapshot": snap} if snap else {})}
+            # IsSpringCoupled answers return code 1 with False for an uncoupled spring (measured, SAP2000 27.1)
+            c = _try(sap, "PointObj.IsSpringCoupled", n)
+            coupled[n] = bool(c[0]) if c else False
+    out = {**plan, "read_back_21": back, "coupled": coupled, "model_was_unlocked": was_locked,
+           **({"snapshot": snap} if snap else {})}
     wrong = {n: v for n, v in back.items()
              if not v or len(v) != len(k) or any(abs(a - b) > 1e-6 * (1 + abs(b)) for a, b in zip(v, k))}
     if wrong:

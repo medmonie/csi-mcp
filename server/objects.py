@@ -761,7 +761,9 @@ def set_group(p: GroupP) -> dict[str, Any]:
 SELECT_PROPERTY = {"frame_section": ("PropertyFrame", "FrameObj"), "area_section": ("PropertyArea", "AreaObj"),
                    "link_property": ("PropertyLink", "LinkObj"), "cable_property": ("PropertyCable", "CableObj"),
                    "tendon_property": ("PropertyTendon", "TendonObj"), "solid_property": ("PropertySolid", "SolidObj"),
-                   "material": ("PropertyMaterial", None)}
+                   "material": ("PropertyMaterial", None),
+                   # coverage plan phase 4 (G24): links using a frequency-dependent link property
+                   "link_fd_property": ("PropertyLinkFD", "LinkObj")}
 PROPERTY_COLLECTION = {"frame_section": "PropFrame", "area_section": "PropArea", "link_property": "PropLink",
                        "cable_property": "PropCable", "tendon_property": "PropTendon",
                        "solid_property": "PropSolid", "material": "PropMaterial"}
@@ -784,9 +786,9 @@ class SelectP(Params):
     areas: list[str] = Field(default=[], max_length=MAX, description="names mode: area names")
     group: str | None = Field(default=None, description="group mode: the group")
     property_kind: Literal["frame_section", "area_section", "link_property", "cable_property", "tendon_property",
-                           "solid_property", "material"] | None = Field(default=None, description=(
+                           "solid_property", "material", "link_fd_property"] | None = Field(default=None, description=(
         "property mode: frame_section | area_section[[ES: | link_property]][[S: | cable_property | tendon_property | "
-        "solid_property]] | material"))
+        "solid_property | link_fd_property (frequency-dependent)]] | material"))
     property: str | None = Field(default=None, description="property mode: the section / property / material name")
     box: list[float] | None = Field(default=None, min_length=6, max_length=6, description=(
         "coordinate_range mode: [x_min, x_max, y_min, y_max, z_min, z_max] in global coordinates (length of `units`)"
@@ -904,7 +906,7 @@ def _emulated_pick(sap: Any, p: SelectP) -> dict[str, list[str]]:
         "to show the user which objects an answer is about. The model is not changed. Answers with what is selected "
         "(counts and names).", "Objects", "edit", SelectP,
         options={"property_kind": {"link_property": "ES", "cable_property": "S", "tendon_property": "S",
-                                   "solid_property": "S"},
+                                   "solid_property": "S", "link_fd_property": "S"},
                  "mode": {"supported_points": "S", "parallel_to_axis": "S", "parallel_to_line": "S"}},
         fields={"include_intersections": "S", "support_dof": "S", "parallel_to": "S", "line": "S"})
 def select_objects(p: SelectP) -> dict[str, Any]:
@@ -913,7 +915,9 @@ def select_objects(p: SelectP) -> dict[str, Any]:
         groups = bridge.try_name_list(sap, ["GroupDef"])[0] or []
         if p.group not in groups:
             raise CSIValidationError(f"Group '{p.group}' is not defined.", hint=f"Defined: {groups[:30]}")
-    if p.mode == "property":
+    # frequency-dependent link properties have no API collection to list them: SelectObj.PropertyLinkFD answers 1
+    # for a name that is not defined (measured, SAP2000 27.1), and that error is reported
+    if p.mode == "property" and p.property_kind != "link_fd_property":
         defined = bridge.try_name_list(sap, [PROPERTY_COLLECTION[p.property_kind or "material"]])[0] or []
         if p.property not in defined:
             raise CSIValidationError(f"'{p.property}' is not a defined {p.property_kind}.", hint=f"Defined: {defined[:30]}")
@@ -964,7 +968,15 @@ def select_objects(p: SelectP) -> dict[str, Any]:
             if p.software == "SAP2000":
                 if p.mode == "property":
                     call = SELECT_PROPERTY[p.property_kind or "material"][0]
-                    api_call(f"SelectObj.{call}", getattr(so, call), p.property, p.deselect)
+                    label = "SelectObj.PropertyLinkFD" if call == "PropertyLinkFD" else f"SelectObj.{call}"
+                    try:
+                        api_call(label, getattr(so, call), p.property, p.deselect)
+                    except CSIApiError as exc:
+                        if call != "PropertyLinkFD":
+                            raise
+                        raise CSIValidationError(f"'{p.property}' is not a defined frequency-dependent link "
+                                                 "property.", hint="Frequency-dependent link properties are defined in the "
+                                                 "program (Define > Section Properties > Link/Support Properties).") from exc
                 elif p.mode == "coordinate_range":
                     b = p.box or []
                     api_call("SelectObj.CoordinateRange", so.CoordinateRange, b[0], b[1], b[2], b[3], b[4], b[5],

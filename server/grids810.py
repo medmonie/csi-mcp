@@ -56,10 +56,18 @@ class GridP(_EditP):
     y_lines: list[GridLine] | None = Field(default=None, max_length=500, description="grid lines along Y (omit to keep)")
     z_lines: list[GridLine] | None = Field(default=None, max_length=500, description=(
         "[[S:grid lines along Z (SAP2000; ETABS / SAFE levels are stories)]]"))
+    r_lines: list[GridLine] | None = Field(default=None, max_length=500, description=(
+        "[[EF:a cylindrical grid system: radial lines at these radii (ETABS / SAFE 24; with t_lines)]]"))
+    t_lines: list[GridLine] | None = Field(default=None, max_length=500, description=(
+        "[[EF:a cylindrical grid system: lines at these angles, degrees]]"))
 
     @model_validator(mode="after")
     def _check(self) -> "GridP":
-        for axis in ("x_lines", "y_lines", "z_lines"):
+        if (self.r_lines is None) != (self.t_lines is None):
+            raise ValueError("a cylindrical grid system needs r_lines and t_lines")
+        if self.r_lines is not None and (self.x_lines is not None or self.y_lines is not None):
+            raise ValueError("give x / y lines or r / t lines, not both")
+        for axis in ("x_lines", "y_lines", "z_lines", "r_lines", "t_lines"):
             ids = [ln.id for ln in getattr(self, axis) or []]
             if len(set(ids)) != len(ids):
                 raise ValueError(f"{axis}: each id once")
@@ -91,6 +99,42 @@ def read_grid(sap: Any, sw: str, name: str) -> dict[str, Any] | None:
 
 
 _BUB_IN = {"a": "Start", "b": "End"}
+
+
+def _cylindrical(sap: Any, sw: str, p: "GridP", org: list[float], rot: float) -> dict[str, Any]:
+    """Coverage plan phase 4 (G99): ETABS / SAFE 24 GridSys.SetGridSysCylindrical_1 (radial lines by radius, angular
+    lines by angle), read back with GetGridSysCylindrical_1. The bubble size and colour are taken from the system
+    itself when it exists, else from the first Cartesian system."""
+    gs = sap.GridSys
+    if not has_v24_method(sap, sw, gs, "SetGridSysCylindrical_1"):
+        raise CSIValidationError("Cylindrical grid systems need ETABS 24 / SAFE 24 or later.")
+    size, color = 1.25, -1
+    g = _try(sap, "GridSys.GetGridSysCylindrical_1", p.name, 0.0, 0.0, 0.0, False, "", "", 0.0, 0, 0, [], [], [], [],
+             0, [], [], [], [], 0, [], [], [])
+    if g:
+        size, color = float(g[6]), int(g[7])
+    else:
+        for other in _systems(sap, sw):
+            c = _try(sap, "GridSys.GetGridSysCartesian_1", other)
+            if c and len(c) > 7:
+                size, color = float(c[6]), int(c[7])
+                break
+    def lines(lst: list[GridLine], default: str):
+        return (len(lst), [ln.id for ln in lst], [float(ln.ordinate) for ln in lst], [bool(ln.visible) for ln in lst],
+                [(ln.bubble or default).title() for ln in lst])
+    api_call("GridSys.SetGridSysCylindrical_1", gs.SetGridSysCylindrical_1, p.name, float(org[0]), float(org[1]),
+             float(rot), True, "", "", size, color, *lines(p.r_lines or [], "end"), *lines(p.t_lines or [], "end"),
+             0, [], [], [])
+    b = _try(sap, "GridSys.GetGridSysCylindrical_1", p.name, 0.0, 0.0, 0.0, False, "", "", 0.0, 0, 0, [], [], [], [],
+             0, [], [], [], [], 0, [], [], [])
+    if not b:
+        return {"cylindrical_read_back": None}
+    def back(ids: Any, ords: Any, vis: Any, bub: Any) -> list[dict[str, Any]]:
+        return [{"id": str(i), "ordinate": _r(o), "visible": bool(v), "bubble": "end" if str(x) in ("b", "End")
+                 else "start"} for i, o, v, x in zip(as_list(ids), as_list(ords), as_list(vis), as_list(bub))]
+    return {"cylindrical_read_back": {"origin": [_r(b[0]), _r(b[1])], "rotation": _r(b[2]),
+                                      "r_lines": back(b[9], b[10], b[11], b[12]),
+                                      "t_lines": back(b[14], b[15], b[16], b[17])}}
 
 
 def _typed_lines(sap: Any, sw: str, p: "GridP") -> str | None:
@@ -137,7 +181,7 @@ def _systems(sap: Any, sw: str) -> list[str]:
         "[[S: (and Z)]] with labels and ordinates (a list given for an axis replaces that axis's lines), or delete it. "
         "[[S:In SAP2000 a grid system is a coordinate system (also usable for loads and local axes).]] Values from the "
         "user. Answers with the grid system read back.", "Model", "edit", GridP,
-        fields={"rotation_y": "S", "rotation_x": "S", "z_lines": "S"})
+        fields={"rotation_y": "S", "rotation_x": "S", "z_lines": "S", "r_lines": "EF", "t_lines": "EF"})
 def define_grid_system(p: GridP) -> dict[str, Any]:
     sap = bridge.sap_model(p.software)
     sw = p.software
@@ -195,6 +239,8 @@ def define_grid_system(p: GridP) -> dict[str, Any]:
                         for a, lst in axes.items() for ln in lst or []]
                 extra["table_edit"] = edit_table(sap, "Grid Lines", rows, drop=lambda r: r.get("CoordSys") == p.name
                                                  and r.get("AxisDir") in given)
+        elif p.r_lines is not None:
+            extra.update(_cylindrical(sap, sw, p, org, rot))
         else:
             api_call("GridSys.SetGridSys", sap.GridSys.SetGridSys, p.name, float(org[0]), float(org[1]), float(rot))
             axes = {"X (Cartesian)": p.x_lines, "Y (Cartesian)": p.y_lines}
@@ -231,6 +277,12 @@ def define_grid_system(p: GridP) -> dict[str, Any]:
                        for ln in want}
                 if got != exp:
                     wrong.append({axis: {"given": exp, "read_back": got}})
+        cyl = extra.get("cylindrical_read_back")
+        for axis in ("r_lines", "t_lines") if p.r_lines is not None else ():
+            got = {ln["id"]: (ln["ordinate"], ln["visible"], ln["bubble"]) for ln in (cyl or {}).get(axis, [])}
+            exp = {ln.id: (_r(ln.ordinate), ln.visible, ln.bubble or "end") for ln in getattr(p, axis) or []}
+            if got != exp:
+                wrong.append({axis: {"given": exp, "read_back": got}})
     if wrong:
         out["not_kept_as_given"] = wrong
         out["message"] = "The grid system read back differently."

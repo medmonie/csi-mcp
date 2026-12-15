@@ -118,7 +118,7 @@ cAreaObj,Count,x,x,x,x,connect;export_report;export_tables_to_excel;get_model_st
 cAreaObj,Delete,x,x,x,x,divide_areas;merge_areas
 cAreaObj,DeleteLoadGravity,,x,,,
 cAreaObj,DeleteLoadPorePressure,,x,,,
-cAreaObj,DeleteLoadRotate,,x,,,
+cAreaObj,DeleteLoadRotate,,x,,x,assign_cable_loads;assign_frame_extras;delete_loads;reset_modifiers
 cAreaObj,DeleteLoadStrain,,x,,,
 cAreaObj,DeleteLoadSurfacePressure,,x,,,
 cAreaObj,DeleteLoadTemperature,x,x,x,,
@@ -354,7 +354,7 @@ cCableObj,DeleteLoadDistributed,,x,,,
 cCableObj,DeleteLoadDistributedWithGUID,,x,,,
 cCableObj,DeleteLoadGravity,,x,,,
 cCableObj,DeleteLoadStrain,,x,,,
-cCableObj,DeleteLoadTargetForce,,x,,,
+cCableObj,DeleteLoadTargetForce,,x,,x,assign_cable_loads;assign_frame_extras;delete_loads;reset_modifiers
 cCableObj,DeleteLoadTemperature,,x,,,
 cCableObj,DeleteMass,,x,,,
 cCableObj,DeleteModifiers,,x,,,
@@ -1332,7 +1332,7 @@ cFrameObj,DeleteLoadGravity,,x,,,
 cFrameObj,DeleteLoadPoint,x,x,x,x,divide_frames;fix_model
 cFrameObj,DeleteLoadPointWithGUID,,x,,,
 cFrameObj,DeleteLoadStrain,,x,,,
-cFrameObj,DeleteLoadTargetForce,,x,,,
+cFrameObj,DeleteLoadTargetForce,,x,,x,assign_cable_loads;assign_frame_extras;delete_loads;reset_modifiers
 cFrameObj,DeleteLoadTemperature,x,x,x,,
 cFrameObj,DeleteMass,x,x,x,,
 cFrameObj,DeleteModifiers,x,x,x,,
@@ -1443,7 +1443,7 @@ cFunction,Delete,x,x,x,,
 cFunction,GetNameList,x,x,x,x,define_advanced_load_case;define_code_spectrum;define_function;define_load_case;define_special_function
 cFunction,GetTypeOAPI,x,x,x,x,manage_definitions
 cFunction,GetValues,x,x,x,x,define_code_spectrum;define_function;define_special_function
-cFunctionPSD,GetFromFile,,x,,,
+cFunctionPSD,GetFromFile,,x,,x,define_code_spectrum;define_special_function;describe_code_spectrum
 cFunctionPSD,GetUser,,x,,,
 cFunctionPSD,SetFromFile,,x,,,
 cFunctionPSD,SetUser,,x,,x,define_function
@@ -1460,7 +1460,7 @@ cFunctionRS,GetChineseJTGTB02012008,,x,,,
 cFunctionRS,GetEuroCode8,,x,,,
 cFunctionRS,GetEurocode82004,,x,,,
 cFunctionRS,GetEurocode82004_1,,x,,,
-cFunctionRS,GetFromFile,,x,,,
+cFunctionRS,GetFromFile,,x,,x,define_code_spectrum;define_special_function;describe_code_spectrum
 cFunctionRS,GetIBC2003,,x,,,
 cFunctionRS,GetIBC2006,,x,,,
 cFunctionRS,GetIBC2009,,x,,,
@@ -1521,13 +1521,13 @@ cFunctionRS,SetSP14133302014,,x,,,
 cFunctionRS,SetUBC94,,x,,,
 cFunctionRS,SetUBC97,,x,,,
 cFunctionRS,SetUser,,x,,x,define_function
-cFunctionSS,GetFromFile,,x,,,
+cFunctionSS,GetFromFile,,x,,x,define_code_spectrum;define_special_function;describe_code_spectrum
 cFunctionSS,GetUser,,x,,,
 cFunctionSS,SetFromFile,,x,,,
 cFunctionSS,SetUser,,x,,x,define_function
 cFunctionTH,GetCosine,,x,,,
-cFunctionTH,GetFromFile,,x,,,
-cFunctionTH,GetFromFile_1,,x,,,
+cFunctionTH,GetFromFile,,x,,x,define_code_spectrum;define_special_function;describe_code_spectrum
+cFunctionTH,GetFromFile_1,,x,,x,define_code_spectrum;define_special_function;describe_code_spectrum
 cFunctionTH,GetRamp,,x,,,
 cFunctionTH,GetSawtooth,,x,,,
 cFunctionTH,GetSine,,x,,,
@@ -1573,7 +1573,7 @@ cGridSys,GetGridSys,x,,x,,
 cGridSys,GetGridSysCartesian,x,,x,,
 cGridSys,GetGridSysCartesian_1,x,,x,x,define_grid_system
 cGridSys,GetGridSysCylindrical,x,,x,,
-cGridSys,GetGridSysCylindrical_1,x,,x,,
+cGridSys,GetGridSysCylindrical_1,x,,x,x,define_grid_system
 cGridSys,GetGridSysType,x,,x,,
 cGridSys,GetGridSys_2,x,,x,x,define_grid_system;export_report;get_grids;plot_results
 cGridSys,GetNameList,x,,x,x,export_report;get_grids;plot_results
@@ -1581,7 +1581,7 @@ cGridSys,GetNameTypeList,x,,x,,
 cGridSys,GetTransformationMatrix,x,,x,,
 cGridSys,SetGridSys,x,,x,x,define_grid_system
 cGridSys,SetGridSysCartesian_1,x,,x,x,define_grid_system
-cGridSys,SetGridSysCylindrical_1,x,,x,,
+cGridSys,SetGridSysCylindrical_1,x,,x,x,define_grid_system
 cGroup,ChangeName,,x,,,
 cGroup,Clear,,x,,,
 cGroup,Count,x,x,x,,
@@ -1643,7 +1643,7 @@ cLinkObj,Count,x,x,x,,
 cLinkObj,Delete,x,x,x,,
 cLinkObj,DeleteLoadDeformation,,x,,,
 cLinkObj,DeleteLoadGravity,,x,,,
-cLinkObj,DeleteLoadTargetForce,,x,,,
+cLinkObj,DeleteLoadTargetForce,,x,,x,assign_cable_loads;assign_frame_extras;delete_loads;reset_modifiers
 cLinkObj,GetElm,x,x,x,,
 cLinkObj,GetGUID,x,x,x,x,define_sap_extras;edit_mesh_objects;edit_object_identity
 cLinkObj,GetGroupAssign,x,x,x,,
@@ -1851,7 +1851,7 @@ cPointObj,GetSpring,x,x,x,x,add_quick_material;assign_area_properties;assign_fra
 cPointObj,GetSpringAssignment,x,,x,x,add_quick_material;assign_area_properties;assign_frame_properties;assign_pier_spandrel;assign_point_properties;check_model;define_combination;define_diaphragm;define_frame_section;define_joint_pattern;define_load_case;define_material;export_model_snapshot;export_report;fix_model;get_combo_details;get_definition_details;get_groups;get_load_case_details;get_object_assignments;get_objects;get_selected;manage_definitions;modify_combination;modify_load_case;plot_results
 cPointObj,GetSpringCoupled,x,x,x,x,assign_coupled_springs
 cPointObj,GetTransformationMatrix,x,x,x,,
-cPointObj,IsSpringCoupled,x,x,x,,
+cPointObj,IsSpringCoupled,x,x,x,x,assign_coupled_springs
 cPointObj,SetConstraint,,x,,x,define_constraint;define_diaphragm
 cPointObj,SetDiaphragm,x,,x,x,assign_point_properties;define_diaphragm
 cPointObj,SetGUID,x,x,x,x,define_sap_extras;edit_mesh_objects;edit_object_identity
@@ -2342,7 +2342,7 @@ cSelect,PropertyArea,,x,,,
 cSelect,PropertyCable,,x,,,
 cSelect,PropertyFrame,,x,,,
 cSelect,PropertyLink,,x,,,
-cSelect,PropertyLinkFD,,x,,,
+cSelect,PropertyLinkFD,,x,,x,select_objects
 cSelect,PropertyMaterial,,x,,,
 cSelect,PropertySolid,,x,,,
 cSelect,PropertyTendon,,x,,,
@@ -2436,7 +2436,7 @@ cTendonObj,ChangeName,x,x,x,x,define_sap_extras;edit_mesh_objects;edit_object_id
 cTendonObj,Count,x,x,x,,
 cTendonObj,Delete,,x,,,
 cTendonObj,DeleteLoadDeformation,,x,,,
-cTendonObj,DeleteLoadForceStress,,x,,,
+cTendonObj,DeleteLoadForceStress,,x,,x,assign_cable_loads;assign_frame_extras;delete_loads;reset_modifiers
 cTendonObj,DeleteLoadGravity,,x,,,
 cTendonObj,DeleteLoadStrain,,x,,,
 cTendonObj,DeleteLoadTemperature,,x,,,
@@ -2452,7 +2452,7 @@ cTendonObj,GetLoadForceStress_1,x,,x,,
 cTendonObj,GetLoadGravity,,x,,,
 cTendonObj,GetLoadStrain,,x,,,
 cTendonObj,GetLoadTemperature,,x,,,
-cTendonObj,GetLoadedGroup,,x,,,
+cTendonObj,GetLoadedGroup,,x,,x,assign_object_extras
 cTendonObj,GetLocalAxes,,x,,,
 cTendonObj,GetLossesDetailed,x,,x,,
 cTendonObj,GetLossesFixed,x,,x,,
@@ -2476,7 +2476,7 @@ cTendonObj,SetLoadForceStress,,x,,x,create_tendon_objects
 cTendonObj,SetLoadGravity,,x,,,
 cTendonObj,SetLoadStrain,,x,,,
 cTendonObj,SetLoadTemperature,,x,,,
-cTendonObj,SetLoadedGroup,,x,,,
+cTendonObj,SetLoadedGroup,,x,,x,assign_object_extras
 cTendonObj,SetLocalAxes,,x,,,
 cTendonObj,SetMatTemp,,x,,,
 cTendonObj,SetProperty,,x,,,
