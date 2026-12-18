@@ -471,6 +471,17 @@ Set project information, user comment and merge tolerance. Items: company, clien
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
 
+### `import_model_file`
+
+Build a model from a file the program's API imports: an .s2k / .$2k text model or SAP2000 database tables (Excel / Access), File.OpenFile. The model is read back: answers its object counts and fails when nothing came in. The CSI API has no DXF / DWG / IFC import.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `file_path` | yes |  | .s2k / .$2k text model, or SAP2000 database tables in .xlsx / .xls / .mdb. Not DXF, DWG or IFC: the CSI API has no import for them |
+| `mode` |  | `new_model` | new_model: the file becomes the model (the open one is closed) (one of: new_model) |
+| `discard_open_model` |  | `False` | open: the program closes the model it has open WITHOUT saving; needed when one is open - ask the user first |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+
 ### `define_grid_system`
 
 Define or change a grid system: origin and rotation, and its grid lines along X and Y(and Z) with labels and ordinates (a list given for an axis replaces that axis's lines), or delete it. In SAP2000 a grid system is a coordinate system (also usable for loads and local axes). Values from the user. Answers with the grid system read back.

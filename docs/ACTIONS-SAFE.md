@@ -492,6 +492,17 @@ Set project information and merge tolerance. Items: company, client, project, en
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
 
+### `import_model_file`
+
+Build a model from a file the program's API imports: an .f2k text model or SAFE database tables (Excel / Access / text / XML), File.ImportFile. The model is read back: answers its object counts and fails when nothing came in. The CSI API has no DXF / DWG / IFC import.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `file_path` | yes |  | .f2k text model, or database tables the way SAFE exports them: .xlsx / .xls, .mdb / .accdb, .txt, .xml. Not DXF, DWG or IFC: the CSI API has no import for them |
+| `mode` |  | `new_model` | new_model: the file becomes the model (the open one is closed) (one of: new_model) |
+| `discard_open_model` |  | `False` | open: the program closes the model it has open WITHOUT saving; needed when one is open - ask the user first |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
+
 ### `define_grid_system`
 
 Define or change a grid system: origin and rotation, and its grid lines along X and Y with labels and ordinates (a list given for an axis replaces that axis's lines), or delete it. Values from the user. Answers with the grid system read back.

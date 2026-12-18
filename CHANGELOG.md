@@ -217,6 +217,18 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
     already sets and reads every field with SetDeck_1 / GetDeck_1, and GetDeckSolidSlab still reads the stud Fu a
     million times too large on ETABS 24 / SAFE 24. Strip rename / delete were already in design_operations; the
     coverage count now sees them, and the Section Designer getters and steel shape setters it missed.
+- import_model_file (new; tests/diag_import.py, tests/live_import.py, 18 Dec 2026): builds a model from a file the
+  program's API imports, and nothing else. What the API offers, from the type libraries and CSI API help of ETABS
+  24, SAFE 24 and SAP2000 27.1:
+  - ETABS / SAFE: File.ImportFile with eFileTypeIO, which has five members only: TextFile (.e2k / .f2k),
+    DBTablesExcel, DBTablesAccess, DBTablesText and DBTablesXML; Type 1 new model, 2 add to the open model.
+  - SAP2000: no ImportFile or ExportFile in cFile; File.OpenFile imports .s2k / .$2k, .xlsx / .xls and .mdb.
+  - No DXF, DWG, IFC, CIS/2 or SDNF import in any of the three APIs (GUI File > Import only): the action refuses
+    them before any call.
+  - Measured: every kind ETABS / SAFE export imports back with the same objects; SAP2000 opens its .$2k / .s2k.
+    ImportFile answers 0 for a DXF or IFC passed as TextFile (and for FileType values outside the enum) and builds
+    nothing, so the action reads the model back and fails when it is empty. SAFE's OpenFile answers 0 for an .f2k
+    and opens an empty model. add_to_model is ETABS only: SAFE 24 never returned from Type 2.
 
 ## 0.35.0 - 2026-12-08
 

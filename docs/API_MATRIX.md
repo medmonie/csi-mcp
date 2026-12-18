@@ -1,6 +1,6 @@
 # CSI API capability matrix
 
-Updated 2026-12-15 20:39. Interfaces and methods: tools/gen_api_matrix.py, from the type libraries installed on the PC with the CSI programs (ETABS 24.0, SAP2000 27.1, SAFE 24.0 when dumped on 15 Dec 2026). Full member list with signatures: [api/methods.csv](api/methods.csv); per library: api/<lib>.json; run-time probe: api/runtime_probe.json.
+Updated 2026-12-18 14:04. Interfaces and methods: tools/gen_api_matrix.py, from the type libraries installed on the PC with the CSI programs (ETABS 24.0, SAP2000 27.1, SAFE 24.0 when dumped on 15 Dec 2026). Full member list with signatures: [api/methods.csv](api/methods.csv); per library: api/<lib>.json; run-time probe: api/runtime_probe.json.
 
 Methods per interface in each program's library, and whether the SapModel property that returns it answered at run time (blank model, hidden instance). A method present in SAFE's library is not proof SAFE implements it: check the run-time column and test before relying on it. Column 'used by MCP' = methods of the interface that the MCP actions offered in that program call (tools/gen_coverage.py; per action: [API_COVERAGE.md](API_COVERAGE.md), per method: [api/coverage.csv](api/coverage.csv)).
 
@@ -141,7 +141,7 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cEditPoint | EditPoint |  | 6 |  | ok / ok / ok |  / 2 /  |
 | cEditSolid | EditSolid |  | 1 |  |  / ok /  |  / 1 /  |
 | cExternalAnalysisResults | ExternalAnalysisResults |  | 8 |  |  / ok /  |  / 6 /  |
-| cFile | File | 8 | 9 | 8 | ok / ok / ok | 3 / 3 / 3 |
+| cFile | File | 8 | 9 | 8 | ok / ok / ok | 4 / 3 / 4 |
 | cFrameObj | FrameObj | 75 | 102 | 75 | ok / ok / ok | 55 / 69 / 55 |
 | cFunction | Func | 7 | 7 | 7 | ok / ok / ok | 3 / 3 / 3 |
 | cFunctionPSD |  |  | 4 |  |  |  / 2 /  |
@@ -201,8 +201,8 @@ Methods per interface in each program's library, and whether the SapModel proper
 | cTower | Tower | 8 |  | 8 | ok /  / ok | 8 /  / 0 |
 | cView | View | 2 | 2 | 2 | ok / ok / ok | 1 / 1 / 1 |
 
-- ETABS: 131 interfaces, 1359 methods, 556 used by MCP actions
+- ETABS: 131 interfaces, 1359 methods, 557 used by MCP actions
 
 - SAP2000: 171 interfaces, 2135 methods, 766 used by MCP actions
 
-- SAFE: 131 interfaces, 1357 methods, 536 used by MCP actions
+- SAFE: 131 interfaces, 1357 methods, 537 used by MCP actions
