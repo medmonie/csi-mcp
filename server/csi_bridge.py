@@ -411,6 +411,7 @@ class Connection:
     attached_via: str
     launched_by_bridge: bool
     connected_at: float
+    hidden: bool = False      # the window was hidden by this server (launch visible=false, connect window='hide')
 
     @property
     def sap_model(self) -> Any:
@@ -595,7 +596,7 @@ class CSIBridge:
                     raise
                 obj, via = self._launch(spec, visible, program_path)
                 launched = True
-            conn = Connection(spec.name, obj, via, launched, time.time())
+            conn = Connection(spec.name, obj, via, launched, time.time(), hidden=launched and not visible)
             self._connections[spec.name] = conn
             if launched and not model_path:
                 sap = conn.sap_model
@@ -615,7 +616,7 @@ class CSIBridge:
             raise CSIConnectionError("comtypes is not available - Windows only.")
         spec = self.spec(software)
         obj, via = self._launch(spec, visible, program_path)
-        conn = Connection(spec.name, obj, via, True, time.time())
+        conn = Connection(spec.name, obj, via, True, time.time(), hidden=not visible)
         self._connections[spec.name] = conn
         return conn
 
@@ -726,6 +727,14 @@ class CSIBridge:
         return out
 
     def release_all(self) -> None:
+        """At shutdown: show again every window this server hid, then drop the references. A hidden instance left
+        behind keeps running (and holding its licence and any unsaved model) with no window to save or close it."""
+        for conn in list(self._connections.values()):
+            if conn.hidden:
+                try:
+                    api_call(f"{conn.software}.Unhide", conn.api_object.Unhide)
+                except (CSIApiError, AttributeError) as exc:
+                    log.warning("%s window hidden by this server could not be shown again: %s", conn.software, exc)
         self._connections.clear()
 
     # ------------------------------ model files ---------------------------- #

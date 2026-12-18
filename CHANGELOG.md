@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.36.0 - unreleased (branch v24-support)
+## 0.36.0 - 2026-12-18
 
 ETABS 24 and SAFE 24 (API 2.17.0, additive over 23). All 20 live suites pass on ETABS 24 and SAFE 24 with no change
 to the server; new features below are measured on ETABS 24.0.0 / SAFE 24.0.0 (tests/live_plots.py,
@@ -244,6 +244,23 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
     SAFE write display names in their editing CSV header ('Is Auto Load' for IsAuto): both spellings are taken.
   - Measured, SAFE 24: GetAvailableTables answers 1 after AreaObj.AddByCoord until the model is saved (every table
     action needs a saved model there).
+- Code audit fixes (18 Dec 2026; tests/test_audit_1218.py, 9 tests):
+  - import_table_csv: rows are matched on a composite row key (the shortest run of leading fields that makes every
+    row unique), not the first field only. A file that dropped one row of a table keyed by Story + name passed the
+    deletion guard and the whole table was replaced. Deletions, additions, kept rows and the read-back use that key;
+    a file that leaves out a key field is refused; the answer names row_key_fields.
+  - export_table_files with format model_file (ETABS renames the open model to the export) or excel_window (opens
+    Excel) is now an edit: refused on the read tool in split mode, run in edit scope and written to the change log.
+  - import_model_file: a failure found after the open model was replaced is answered as NotKeptAsGiven with
+    applied: true (it was a plain refusal), and the hint says the earlier model was closed.
+  - Program windows this server hid (connect visible:false or window:"hide") are shown again at shutdown, so a
+    running program is never left invisible with an unsaved model; it is not closed.
+  - Display selection for results-table exports: refused when the current selection cannot be read, put back
+    without masking the real error on failure, and its warnings now reach the answer.
+  - A request withdrawn with notifications/cancelled gets no reply (the SDK sent an error with code 0); the
+    transport releases its slot so the id can be reused.
+  - The table CSV separator cannot be a quote or a line break; the shared table reader is no longer swapped out
+    during a selected-results read.
 
 ## 0.35.0 - 2026-12-08
 

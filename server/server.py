@@ -230,6 +230,10 @@ def dispatch(action: str, params: dict[str, Any] | None, allow_read: bool = True
     if one and "software" in act.params.model_fields:
         params = {"software": one, **params}     # an edition fills software; another program is refused below
     validated = act.params.model_validate(params)
+    kind = act.kind_for(validated)
+    if kind == "edit" and not allow_edit:
+        raise ValueError(f"'{name}' with these parameters changes the model or the program: use the "
+                         f"{edition.tool_names(True)[1]} tool.")
     software = getattr(validated, "software", None)
     if software:
         programs.check_enabled(software)
@@ -241,10 +245,10 @@ def dispatch(action: str, params: dict[str, Any] | None, allow_read: bool = True
     if not catalog.available(act):
         raise ValueError(f"'{name}' is not offered by this server (CSI_MCP_PROGRAMS={','.join(programs.enabled())}).")
     # an edit action in its read mode (edit_database_table mode 'read') changes nothing: not a change-log entry
-    logged = act.kind == "edit" and not getattr(validated, "dry_run", False) and getattr(validated, "mode", "") != "read"
+    logged = kind == "edit" and not getattr(validated, "dry_run", False) and getattr(validated, "mode", "") != "read"
     # one name per program whatever the action (list_programs has no software): Windows object names are case-sensitive
     lock = f"model-access-{(software or edition.server_name()).upper()}"
-    with exclusive(lock), bridge.action_scope(act.kind == "edit" and name != "connect"):
+    with exclusive(lock), bridge.action_scope(kind == "edit" and name != "connect"):
         try:
             result = act.execute(validated)
         except Exception as exc:
@@ -358,8 +362,15 @@ async def run_action(ctx: Context | None, action: str, params: dict[str, Any] | 
 def _runs_edit(action: str, params: dict[str, Any] | None) -> bool:
     """An edit action called for real (not a dry run, not edit_database_table in its read mode)."""
     act = ACTIONS.get(action.strip())
-    if act is None or act.kind != "edit" or not isinstance(params, dict):
+    if act is None or not isinstance(params, dict):
         return False
+    if act.kind != "edit":
+        try:
+            if act.kind_for(act.params.model_validate({"software": edition.current(), **params}
+                                                      if edition.current() else params)) != "edit":
+                return False
+        except ValidationError:
+            return False
     return params.get("dry_run") is not True and params.get("mode") != "read"
 
 

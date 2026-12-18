@@ -28,7 +28,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from actions import DISCARD, DRY_RUN, SOFTWARE, Params, Software, _dry, action, bridge
-from csi_bridge import SPECS, CSIValidationError, api_call, user_path
+from csi_bridge import SPECS, CSIReadBackError, CSIValidationError, api_call, user_path
 
 # extension -> (eFileTypeIO, label); the text model kind depends on the program
 DB_KINDS = {".xlsx": (2, "database tables, Excel"), ".xls": (2, "database tables, Excel"),
@@ -127,11 +127,15 @@ def import_model_file(p: ImportP) -> dict[str, Any]:
     else:
         api_call("File.ImportFile", sap.File.ImportFile, path, code, 1 if p.mode == "new_model" else 2)
     after = _counts(sap, p.software)
+    # the import has run: the model the program had open is gone (new_model) or the file is merged (add_to_model),
+    # so a failure from here on is a read-back error (applied: true), never a refused request
     if p.mode == "new_model" and not any(after[k] for k in ("points", "frames", "areas")):
-        raise CSIValidationError(
+        raise CSIReadBackError(
             f"{p.software} answered success but the model has no objects: {os.path.basename(path)} is not a "
-            f"{label} it reads (measured: it answers success for files it cannot read).",
-            hint="Give the file as the program exports it (same table names and columns).")
+            f"{label} it reads (measured: it answers success for files it cannot read). The model that was open "
+            "before has been closed.",
+            hint="Give the file as the program exports it (same table names and columns); reopen the earlier "
+                 "model from its file if it is still needed.")
     out: dict[str, Any] = {"imported": path, "format": label, "mode": p.mode, "objects": after}
     if before is not None:
         out["objects_before"] = before

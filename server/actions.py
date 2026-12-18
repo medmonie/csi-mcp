@@ -325,6 +325,16 @@ class Action:
     options: dict[str, dict[str, str]] = field(default_factory=dict)
     # parameters that only some programs use: {field: "EF"}; hidden from other editions, refused there when set
     fields: dict[str, str] = field(default_factory=dict)
+    # a read action whose given parameters change the program or the model (export_table_files format model_file
+    # renames the open model in ETABS 24; excel_window opens Excel): those calls are edits - edit tool, change log,
+    # edit scope - while the other calls of the action stay reads
+    edits_when: Callable[[Any], bool] | None = None
+
+    def kind_for(self, params: Params) -> Literal["read", "edit"]:
+        """The kind of this call: the action's kind, or edit when edits_when says these parameters change things."""
+        if self.kind == "read" and self.edits_when is not None and self.edits_when(params):
+            return "edit"
+        return self.kind
 
     def execute(self, params: Params) -> Any:
         """Run the action. An edit whose read-back differs from what was asked is a tool error, not a success with
@@ -342,7 +352,7 @@ ACTIONS: dict[str, Action] = {}
 
 def action(name: str, summary: str, group: str, kind: Literal["read", "edit"], params: type[Params],
            long_running: bool = False, programs: str = "ESF", options: dict[str, dict[str, str]] | None = None,
-           fields: dict[str, str] | None = None) -> Callable:
+           fields: dict[str, str] | None = None, edits_when: Callable[[Any], bool] | None = None) -> Callable:
     """Summaries and field descriptions may hold [[EF: text]]: shown only in those programs' editions."""
     if not programs or set(programs) - set("ESF"):
         raise ValueError(f"{name}: invalid program mask {programs!r}")
@@ -353,7 +363,7 @@ def action(name: str, summary: str, group: str, kind: Literal["read", "edit"], p
         if name in ACTIONS:
             raise ValueError(f"{name} registered twice")
         ACTIONS[name] = Action(name, summary, group, kind, params, fn, long_running, programs, dict(options or {}),
-                               dict(fields or {}))
+                               dict(fields or {}), edits_when)
         return fn
     return register
 
@@ -435,6 +445,7 @@ def connect(p: ConnectP) -> dict[str, Any]:
             api_call("Unhide", obj.Unhide)
         elif p.window == "hide" and shown is not False:
             api_call("Hide", obj.Hide)
+        bridge.connection(p.software).hidden = p.window == "hide"   # shown again at shutdown (release_all)
     if p.active is not None:
         api_call("SetAsActiveObject" if p.active else "UnsetAsActiveObject",
                  obj.SetAsActiveObject if p.active else obj.UnsetAsActiveObject)
@@ -981,22 +992,25 @@ def _selection(sap: Any, names: list[str] | None) -> tuple[list[str], list[str]]
     return cases, combos
 
 
-def _read_selected(software: str, sap: Any, key: str, cases: list[str], combos: list[str]):
+def _read_selected(software: str, sap: Any, key: str, cases: list[str], combos: list[str],
+                   reader: Callable[[Any, str, str], Any] | None = None):
     """Read a table with the wanted cases / combinations selected for display, leaving the user's selection as it was.
 
     The selection is changed only when it differs, and put back afterwards. Rows are also filtered in Python.
+    reader: (sap, software, key) -> (fields, rows, version); default bridge.read_table (GetTableForDisplayArray).
     """
+    read = reader or bridge.read_table
     cases = [c for c in cases if not c.startswith("~")]   # internal cases (SAFE ~LLRF) are not selectable
     prev_cases, prev_combos = bridge.display_selection(sap)
     known = prev_cases is not None and prev_combos is not None
     if known and set(prev_cases) == set(cases) and set(prev_combos) == set(combos):
-        fields, rows, version = bridge.read_table(sap, software, key)
+        fields, rows, version = read(sap, software, key)
         return fields, rows, version, []
     if not known:
         raise CSIApiError("display selection", detail="cannot snapshot both selections before changing them")
     try:
         warnings = bridge.set_display_selection(sap, cases, combos)
-        fields, rows, version = bridge.read_table(sap, software, key)
+        fields, rows, version = read(sap, software, key)
     except BaseException:
         # Put the selection back but never let a restore problem hide the real error.
         with contextlib.suppress(Exception):
@@ -1017,14 +1031,9 @@ def list_available_tables(p: TablesP) -> dict[str, Any]:
                                    2: "importable when unlocked", 3: "importable locked or unlocked"}}
 
 
-@contextlib.contextmanager
-def _csv_reader(sap: Any):
-    """bridge.read_table through GetTableForDisplayCSVString for one read (query_database_table read_mode csv)."""
-    bridge.read_table = lambda s, sw, k: tables_p2.read_table_csv(s, k)  # type: ignore[method-assign]
-    try:
-        yield
-    finally:
-        del bridge.read_table  # back to the class method
+def _csv_read(sap: Any, software: str, key: str):
+    """A table through GetTableForDisplayCSVString (query_database_table read_mode csv)."""
+    return tables_p2.read_table_csv(sap, key)
 
 
 @action("query_database_table", "Any database table (GetTableForDisplayArray) with case / combination selection, "
@@ -1041,11 +1050,8 @@ def query_database_table(p: QueryP) -> dict[str, Any]:
     cases, combos = _selection(sap, p.load_cases_or_combos)
     with bridge.units_scope(sap, p.units), tables_p2.display_options(sap, p.software, p.named_sets,
                                                                        p.output_options) as opt_warn:
-        if p.read_mode == "csv":
-            with _csv_reader(sap):
-                fields, rows, version, warnings = _read_selected(p.software, sap, key, cases, combos)
-        else:
-            fields, rows, version, warnings = _read_selected(p.software, sap, key, cases, combos)
+        fields, rows, version, warnings = _read_selected(p.software, sap, key, cases, combos,
+                                                         _csv_read if p.read_mode == "csv" else None)
     warnings = warnings + opt_warn
     df = rows_to_dataframe(fields, rows)
     total = len(df)

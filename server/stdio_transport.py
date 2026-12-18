@@ -91,6 +91,7 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
     credits, last = 32.0, time.monotonic()
 
     batch_of: dict = {}     # request id -> the batch it came in
+    cancelled: set = set()  # request ids whose notifications/cancelled was forwarded to the SDK
 
     async def write(data: bytes) -> None:
         async with lock:
@@ -176,9 +177,12 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
                 state = "ready"
             elif state != "ready" or method == "notifications/initialized":
                 return
-            elif (method == "notifications/cancelled" and may_cancel is not None
-                  and not may_cancel(msg.get("params", {}).get("requestId"))):
-                return
+            elif method == "notifications/cancelled":
+                rid_c = msg.get("params", {}).get("requestId")
+                if may_cancel is not None and not may_cancel(rid_c):
+                    return
+                if rid_c in pending:
+                    cancelled.add(rid_c)
         else:
             if len(pending) >= 64:
                 await error(rid, -32000, "Too many pending requests", batch)
@@ -256,6 +260,15 @@ async def serve(server, tool_names: set[str], stdin: BinaryIO, stdout: BinaryIO,
                     batch = batch_of.pop(response.id, None)
                     if batch is not None:
                         batch.waiting.discard(response.id)
+                    was_cancelled = response.id in cancelled
+                    cancelled.discard(response.id)
+                    if was_cancelled and isinstance(response, types.JSONRPCError) and response.error.code == 0:
+                        # the SDK answers a cancelled request with {"code": 0, "message": "Request cancelled"};
+                        # MCP: the receiver of a cancellation SHOULD NOT respond to the cancelled request
+                        if batch is not None:
+                            batch.skip_reply()
+                            await flush(batch)
+                        continue
                     if state == "initializing" and response.id == init_id:
                         if isinstance(response, types.JSONRPCResponse):
                             protocol_version = response.result.get("protocolVersion")
