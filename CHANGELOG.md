@@ -229,6 +229,21 @@ tests/live_v24.py). Calls to methods that are new in 24 are gated on the program
     ImportFile answers 0 for a DXF or IFC passed as TextFile (and for FileType values outside the enum) and builds
     nothing, so the action reads the model back and fails when it is empty. SAFE's OpenFile answers 0 for an .f2k
     and opens an empty model. add_to_model is ETABS only: SAFE 24 never returned from Type 2.
+- Table files (tests/diag_table_files.py, tests/live_table_files.py, all checks pass in ETABS 24, SAP2000 27.1 and
+  SAFE 24, 18 Dec 2026): the last DatabaseTables file calls and File.ExportFile.
+  - export_table_files (new, read): per table, the program's own CSV file (GetTableForDisplayCSVFile, results
+    tables with the cases / combinations asked for and the user's selection put back), XML
+    (GetTableForDisplayXMLString, schema optional) or the editable CSV (GetTableForEditingCSVFile); the whole model
+    as .e2k / .f2k, Excel, Access, text or XML tables (File.ExportFile, ETABS / SAFE); or the tables opened in Excel
+    on the screen (ShowTablesInExcel; not run live, it opens Excel on the desktop). Measured: ETABS 24's text export
+    renames the open model to the .e2k (the other kinds keep its name); the answer says so and how to save it back.
+  - import_table_csv (new, edit): SetTableForEditingCSVFile + ApplyEditedTables. The file replaces the whole table.
+    Measured on all three: a file without the table's name field is applied with one import error and still deletes
+    rows, so the header is checked first, rows the file leaves out are deleted only with allow_row_deletion, dry_run
+    lists names added / kept / deleted, the pending edit is cancelled on refusal and the table is read back. ETABS /
+    SAFE write display names in their editing CSV header ('Is Auto Load' for IsAuto): both spellings are taken.
+  - Measured, SAFE 24: GetAvailableTables answers 1 after AreaObj.AddByCoord until the model is saved (every table
+    action needs a saved model there).
 
 ## 0.35.0 - 2026-12-08
 

@@ -360,6 +360,24 @@ Report of the model and its results built from the program's data, as PDF, Word 
 | `orientation` |  | `portrait` | portrait (default) \| landscape \| auto (landscape when a table has more than 10 columns) (one of: portrait, landscape, auto) |
 | `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
 
+### `export_table_files`
+
+Write database tables to files the way the program writes them: CSV (GetTableForDisplayCSVFile), XML (GetTableForDisplayXMLString) or the editable CSV that import_table_csv takes back (GetTableForEditingCSVFile), or the whole model as .e2k / .f2k, Excel, Access, text or XML tables (File.ExportFile); or open them in Excel on the screen (ShowTablesInExcel). The model is not changed.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `format` | yes |  | csv: each table as the program writes it to a CSV file \| xml: each table as XML \| editing_csv: only the importable fields, the file import_table_csv takes back\| model_file: the whole model as a text model or database tables (File.ExportFile) \| excel_window: open the tables in Excel on the screen (no file) (one of: csv, xml, editing_csv, model_file, excel_window) |
+| `table_keys` |  | `[]` | the tables (keys as list_available_tables gives them); not for model_file |
+| `fields` |  | `[]` | csv / xml: only these field keys (one table) |
+| `group` |  | `All` | csv / xml: only the objects of this group |
+| `load_cases_or_combos` |  | `None` | csv / xml / excel_window: cases / combinations for results tables; default all |
+| `include_schema` |  | `False` | xml: put the XML schema before the data |
+| `separator` |  | `,` | csv / editing_csv: the delimiter |
+| `model_file_kind` |  | `text` | model_file: text (.e2k / .f2k), excel (.xlsx), access (.mdb), tables_text (.txt) or xml (one of: text, excel, access, tables_text, xml) |
+| `units` |  | `kN_m_C` | unit preset for this call (force_length_temperature): kN_m_C (default), Ton_m_C, N_mm_C, kN_mm_C, kip_ft_F, kip_in_F ... (16 CSI presets) (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `output_path` |  | `None` | csv / xml / editing_csv: the folder for the files (one per table: <model>_<table>[_edit].csv / .xml); model_file: the file. Default: new time-stamped files in Documents\CsiMcp\exports |
+| `overwrite` |  | `False` | replace existing files at output_path |
+
 ### `export_tables_to_excel`
 
 Database tables to one Excel workbook, a sheet per table (as the programs' Export > Tables to Excel): table name, model, units and cases on top, field names and their units, the rows with numbers as numbers, header frozen and filters on, plus an Index sheet. Writes only the .xlsx; the model is not changed.
@@ -1857,6 +1875,21 @@ Build or extend the model from one spec - a JSON object, a .json file or an .xls
 | `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
 | `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 | `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+
+### `import_table_csv`
+
+Import one database table from a CSV file through the program (SetTableForEditingCSVFile + ApplyEditedTables). The file replaces the whole table: its header is checked first, rows it leaves out are deleted only with allow_row_deletion, dry_run shows names added / kept / deleted, the import log is reported and the table is read back.
+
+| parameter | required | default | description |
+|---|---|---|---|
+| `table_key` | yes |  | the importable table the file holds (list_available_tables) |
+| `file_path` | yes |  | .csv / .txt with the table's editing field names on the first line, e.g. a file from export_table_files format editing_csv. It REPLACES the whole table |
+| `separator` |  | `,` | the file's delimiter |
+| `allow_row_deletion` |  | `False` | true only after the user agreed: rows of the table the file leaves out are deleted from the model |
+| `units` |  | `kN_m_C` | the units of the numbers in the file (one of: lb_in_F, lb_ft_F, kip_in_F, kip_ft_F, kN_mm_C, kN_m_C, kgf_mm_C, kgf_m_C, N_mm_C, N_m_C, Ton_mm_C, Ton_m_C, kN_cm_C, kgf_cm_C, N_cm_C, Ton_cm_C) |
+| `snapshot` |  | `False` | first copy the model file as last saved to _csi_mcp_snapshots next to the model |
+| `allow_unlock` |  | `False` | true ONLY after the user agreed that unlocking the model DELETES its analysis results |
+| `dry_run` |  | `False` | check everything and report what would happen; change nothing |
 
 ### `set_analysis_options`
 

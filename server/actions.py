@@ -1135,6 +1135,7 @@ import objects_p2  # noqa: E402,F401 - coverage plan phase 2: assign_object_extr
 import objects_p3  # noqa: E402,F401 - coverage plan phase 3: identity, mesh edits, SAP2000 extras (0.36.0)
 import defs_p5  # noqa: E402,F401 - coverage plan phase 5: material models, deck sections (0.36.0)
 import import_model  # noqa: E402,F401 - import_model_file: File.ImportFile / OpenFile of text and table files (0.36.0)
+import table_files  # noqa: E402,F401 - export_table_files / import_table_csv: DatabaseTables file calls, File.ExportFile (0.36.0)
 import rebar  # noqa: E402,F401 - registers set_frame_rebar
 import sections  # noqa: E402,F401 - registers non-prismatic and Section Designer sections
 import excel_export  # noqa: E402,F401 - registers export_tables_to_excel
